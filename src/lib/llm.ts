@@ -21,7 +21,7 @@ const GROQ_API_KEY = import.meta.env.VITE_GROQ_API_KEY;
  * PM Prism simply sat there. A degraded provider now fails fast and the next
  * one picks it up.
  */
-const CALL_TIMEOUT_MS = 20_000;
+const CALL_TIMEOUT_MS = 15_000;
 
 async function fetchWithDeadline(url: string, init: RequestInit, label: string): Promise<Response> {
   const ac = new AbortController();
@@ -101,7 +101,7 @@ export async function llmChat(
   // the next one serves the request.
   const errs: string[] = [];
   if (GEMINI_API_KEY) {
-    for (const model of GEMINI_MODELS) {
+    for (const model of orderedModels()) {
       try { return await geminiChat(prompt, messages, { ...opts, model }); }
       catch (e) {
         // Keep the reason. Swallowing it entirely meant a Groq-side failure
@@ -143,15 +143,53 @@ export async function llmChat(
  * exist but are newer still, so they likely carry the same 20/day cap.
  */
 /**
- * Order is by measured latency, not by version number.
+ * The candidates. Their ORDER at call time comes from measured latency, not
+ * from this array — see orderedModels(). This is just the pool.
  *
  * 2026-11-30: gemini-3.5-flash answered a ten-token prompt in 10-18s across
- * three trials; gemini-3-flash-preview did the same in ~600ms. Leading with
- * the slow one meant every request paid that before anything else happened.
- * The deadline above stops a slow provider hanging the app; this stops it
- * being the default. Re-measure before reordering — speed moves around.
+ * three trials while gemini-3-flash-preview did it in ~600ms, so the fast one
+ * is listed first as a sensible cold start.
  */
 export const GEMINI_MODELS = ['gemini-3-flash-preview', 'gemini-3.5-flash'];
+
+/**
+ * Remembered response times, so the ladder reorders itself.
+ *
+ * Hardcoding an order fixes today's slow provider and silently rots: the
+ * numbers above were true on one afternoon, and when they invert the app is
+ * slow again until someone notices and re-measures. Recording what actually
+ * happens means a provider that degrades gets demoted within a few calls,
+ * and promoted again when it recovers, with nobody involved.
+ *
+ * Exponentially weighted so it tracks recent behaviour rather than averaging
+ * a bad hour into irrelevance, and only successes are recorded — a failed
+ * call says nothing useful about speed.
+ */
+const LATENCY_KEY = 'llm_latency_v1';
+/** Unknown models are assumed decent, so a newly added one gets a fair trial
+ *  instead of being parked behind whatever is already measured. */
+const ASSUMED_MS = 1500;
+
+function readLatency(): Record<string, number> {
+  try { return JSON.parse(localStorage.getItem(LATENCY_KEY) || '{}'); } catch { return {}; }
+}
+
+function recordLatency(model: string, ms: number): void {
+  try {
+    const all = readLatency();
+    const prev = all[model];
+    all[model] = prev ? Math.round(prev * 0.7 + ms * 0.3) : ms;
+    localStorage.setItem(LATENCY_KEY, JSON.stringify(all));
+  } catch { /* private mode or quota — ordering just falls back to the array */ }
+}
+
+export function orderedModels(): string[] {
+  const all = readLatency();
+  return [...GEMINI_MODELS].sort((a, b) => (all[a] ?? ASSUMED_MS) - (all[b] ?? ASSUMED_MS));
+}
+
+/** Exposed so a diagnostic can show what the app currently believes. */
+export const latencySnapshot = (): Record<string, number> => readLatency();
 
 async function geminiChat(
   systemPrompt: string,
@@ -163,6 +201,11 @@ async function geminiChat(
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }],
   }));
+  const startedAt = Date.now();
+  // A timeout is the strongest evidence a model is slow, but it throws — so
+  // without this it would never be recorded, keep its old optimistic score,
+  // and be tried first again next time at a full 15s cost. Charge it the
+  // deadline so it demotes itself.
   const res = await fetchWithDeadline(
     // gemini-2.5-flash was retired ("no longer available to new users") and
     // returned 404, so every call silently fell through to the Groq fallback,
@@ -188,7 +231,10 @@ async function geminiChat(
       }),
     },
     model
-  );
+  ).catch(e => {
+    if (e instanceof Error && e.message.includes('timed out')) recordLatency(model, CALL_TIMEOUT_MS);
+    throw e;
+  });
   const json = await res.json();
   if (json.error) {
     const msg: string = json.error.message || 'API error';
@@ -209,6 +255,9 @@ async function geminiChat(
   }
   const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) throw new Error(`Empty response (finishReason: ${json.candidates?.[0]?.finishReason ?? 'unknown'})`);
+  // Only successes are recorded — a 429 or an empty body says nothing about
+  // how fast this model is when it's working.
+  recordLatency(model, Date.now() - startedAt);
   return text;
 }
 
