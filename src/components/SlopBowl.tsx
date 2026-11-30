@@ -1120,7 +1120,6 @@ function MapCanvas({ store, setStore, addToBowl, incoming, saveFavorite, savedNo
   const svgRef = useRef<SVGSVGElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [zoom, setZoom] = useState(1);
   const [dragId, setDragId] = useState<string | null>(null);
   const drag = useRef<{ id: string | null; ox: number; oy: number; px: number; py: number; moved: boolean } | null>(null);
 
@@ -1179,20 +1178,45 @@ function MapCanvas({ store, setStore, addToBowl, incoming, saveFavorite, savedNo
   }, []);
 
   /**
-   * The view is derived, not free. Panning meant the board drifted off-centre
-   * and every session started somewhere different — too much optionality for
-   * what is really a fixed board. The bowl is pinned to the middle of the
-   * viewport and zoom scales around it, so the layout is identical every time
-   * you open it.
+   * The view is fixed. Panning let the board drift off-centre and every
+   * session started somewhere different; zoom then added a second way to end
+   * up looking at the wrong thing, for a board that always fits anyway. Both
+   * are gone — the whole board is scaled to the pane with the bowl dead
+   * centre, so it is identical every time you open it and there is nothing
+   * to put back.
    *
    * baseFit comes from a fixed world rect rather than live item bounds, so
    * dragging an ingredient can't make the whole board breathe.
    */
   const view = useMemo(() => {
-    const base = size.w && size.h ? Math.min(size.w / WORLD.w, size.h / WORLD.h) : 1;
-    const k = base * zoom;
-    return { k, x: size.w / 2 - BOWL.x * k, y: size.h / 2 - BOWL.y * k };
-  }, [size, zoom, WORLD]);
+    if (!size.w || !size.h) return { k: 1, x: 0, y: 0 };
+
+    // Fit the CONTENT, not the world rect. The rect is sized for the worst
+    // case — eight-plus per cluster — and a normal pantry leaves most of it
+    // empty, which scaled everything down to ~58% and made the labels
+    // unreadable. Measuring what is actually on the board reclaims that.
+    const pts = Object.values(pos);
+    let minX = BOWL.x - BOWL.rx, maxX = BOWL.x + BOWL.rx;
+    let minY = BOWL.y - BOWL.ry, maxY = BOWL.y + BOWL.ry + BOWL.depth;
+    for (const q of pts) {
+      minX = Math.min(minX, q.x - NODE_W_MAX / 2);
+      maxX = Math.max(maxX, q.x + NODE_W_MAX / 2);
+      minY = Math.min(minY, q.y - NODE_H / 2 - 46);   // 46 leaves room for the heading
+      maxY = Math.max(maxY, q.y + NODE_H / 2);
+    }
+    const PAD = 24;
+    const cw = maxX - minX + PAD * 2;
+    const ch = maxY - minY + PAD * 2;
+    // Never magnify past 1:1 — a near-empty board blown up looks broken.
+    const k = Math.min(size.w / cw, size.h / ch, 1);
+    // Centre the content, not the bowl: with lopsided clusters the bowl is
+    // no longer the midpoint of what's drawn.
+    return {
+      k,
+      x: size.w / 2 - ((minX + maxX) / 2) * k,
+      y: size.h / 2 - ((minY + maxY) / 2) * k,
+    };
+  }, [size, pos]);
 
   const toWorld = useCallback((cx: number, cy: number) => {
     const r = svgRef.current!.getBoundingClientRect();
@@ -1234,14 +1258,10 @@ function MapCanvas({ store, setStore, addToBowl, incoming, saveFavorite, savedNo
     else if (byId[id].stock !== 'out') addToBowl(id);
   };
 
-  const ZOOM_MIN = 0.65, ZOOM_MAX = 2;
-  const nudgeZoom = (f: number) => setZoom(z => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * f)));
-  const wheel = (e: React.WheelEvent) => nudgeZoom(e.deltaY < 0 ? 1.08 : 0.926);
-
   return (
     <div ref={wrapRef} className="relative h-full w-full overflow-hidden bg-white">
       <svg ref={svgRef} className="h-full w-full touch-none select-none"
-        onPointerDown={e => down(e, null)} onPointerMove={move} onPointerUp={() => up(null)} onWheel={wheel}>
+        onPointerDown={e => down(e, null)} onPointerMove={move} onPointerUp={() => up(null)}>
         <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
           {/* The bowl. Drawn under the nodes so transferred ingredients sit in it. */}
           <g pointerEvents="none">
@@ -1375,18 +1395,6 @@ function MapCanvas({ store, setStore, addToBowl, incoming, saveFavorite, savedNo
           className="rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-[10px] uppercase tracking-wider text-neutral-500 hover:border-neutral-400 hover:text-neutral-900">
           Tidy up
         </button>
-        {/* Zoom only — there is no pan to reset, because the bowl is pinned
-            to the centre of the viewport at every zoom level. */}
-        <div className="flex items-center overflow-hidden rounded-full border border-neutral-200 bg-white">
-          <button onClick={() => nudgeZoom(1 / 1.15)} disabled={zoom <= ZOOM_MIN}
-            className="px-2.5 py-1.5 text-[13px] leading-none text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 disabled:text-neutral-200">−</button>
-          <button onClick={() => setZoom(1)} title="Reset zoom"
-            className="border-x border-neutral-200 px-2 py-1.5 text-[10px] tabular-nums text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900">
-            {Math.round(zoom * 100)}%
-          </button>
-          <button onClick={() => nudgeZoom(1.15)} disabled={zoom >= ZOOM_MAX}
-            className="px-2.5 py-1.5 text-[13px] leading-none text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 disabled:text-neutral-200">+</button>
-        </div>
       </div>
     </div>
   );

@@ -11,13 +11,40 @@ const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
 const GROQ_API_KEY = import.meta.env.VITE_GROQ_API_KEY;
 
 
+/**
+ * Every provider call gets a deadline.
+ *
+ * Without one, the ladder only advanced on an ERROR — a provider that stayed
+ * up but went slow would hang the whole request, because nothing ever threw.
+ * Measured 2026-11-30: gemini-3.5-flash was taking 10-18s for a ten-token
+ * reply while gemini-3-flash-preview answered the same thing in ~600ms, and
+ * PM Prism simply sat there. A degraded provider now fails fast and the next
+ * one picks it up.
+ */
+const CALL_TIMEOUT_MS = 20_000;
+
+async function fetchWithDeadline(url: string, init: RequestInit, label: string): Promise<Response> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), CALL_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: ac.signal });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      throw new Error(`${label} timed out after ${CALL_TIMEOUT_MS / 1000}s`);
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function groqChat(
   systemPrompt: string,
   messages: { role: 'user' | 'assistant'; content: string }[],
   opts: { maxTokens?: number; jsonMode?: boolean } = {}
 ): Promise<string> {
   const { maxTokens = 1000, jsonMode = false } = opts;
-  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const res = await fetchWithDeadline('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${GROQ_API_KEY}` },
     body: JSON.stringify({
@@ -33,7 +60,7 @@ export async function groqChat(
       // leniently on our side, which rescues output Groq would have discarded.
       // `jsonMode` is still honoured for Gemini, which handles it reliably.
     }),
-  });
+  }, 'Groq');
   const json = await res.json();
   if (json.error) {
     if (res.status === 429 || json.error.type === 'rate_limit_exceeded') throw new Error('groq_rate_limit');
@@ -115,7 +142,16 @@ export async function llmChat(
  * too small to rely on. Re-probe before adding a newer model: 3.7 and 3.8
  * exist but are newer still, so they likely carry the same 20/day cap.
  */
-export const GEMINI_MODELS = ['gemini-3.5-flash', 'gemini-3-flash-preview'];
+/**
+ * Order is by measured latency, not by version number.
+ *
+ * 2026-11-30: gemini-3.5-flash answered a ten-token prompt in 10-18s across
+ * three trials; gemini-3-flash-preview did the same in ~600ms. Leading with
+ * the slow one meant every request paid that before anything else happened.
+ * The deadline above stops a slow provider hanging the app; this stops it
+ * being the default. Re-measure before reordering — speed moves around.
+ */
+export const GEMINI_MODELS = ['gemini-3-flash-preview', 'gemini-3.5-flash'];
 
 async function geminiChat(
   systemPrompt: string,
@@ -127,7 +163,7 @@ async function geminiChat(
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }],
   }));
-  const res = await fetch(
+  const res = await fetchWithDeadline(
     // gemini-2.5-flash was retired ("no longer available to new users") and
     // returned 404, so every call silently fell through to the Groq fallback,
     // which has a much tighter rate limit. Model now comes from GEMINI_MODELS.
@@ -150,7 +186,8 @@ async function geminiChat(
           ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
         },
       }),
-    }
+    },
+    model
   );
   const json = await res.json();
   if (json.error) {
