@@ -90,39 +90,86 @@ const JSON_ONLY_DIRECTIVE =
   'no code fences. If the input is vague or incomplete, do NOT ask for clarification and do NOT return ' +
   'an error object — make reasonable assumptions, state them inside the JSON, and still return the full object.';
 
+/**
+ * How long to give Gemini before also asking Groq.
+ *
+ * Serial failover was the real cost. On 2026-12-02 both Gemini models were
+ * returning 503 — one after 2.5s, the other after 19.8s — while Groq answered
+ * the identical payload in 1.5s. Walking the ladder meant ~18s of failing
+ * attempts in FRONT of a working provider.
+ *
+ * So this hedges rather than queues: if Gemini hasn't answered by now, Groq
+ * is asked in parallel and whichever succeeds first wins. Short enough that a
+ * stalled Gemini costs little, long enough that a healthy one (~2.5s end to
+ * end, but first bytes well before) usually wins outright and Groq is never
+ * called — so this is not simply doubling every request.
+ */
+const HEDGE_AFTER_MS = 1800;
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/**
+ * Resolves with the first promise to SUCCEED, not the first to settle —
+ * Promise.race would hand back Gemini's fast 503 and throw away the Groq
+ * call that was about to work.
+ */
+function firstSuccess<T>(tasks: Promise<T>[]): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let pending = tasks.length;
+    const errors: unknown[] = [];
+    for (const t of tasks) {
+      t.then(resolve, e => {
+        errors.push(e);
+        if (--pending === 0) reject(errors[0] ?? new Error('all providers failed'));
+      });
+    }
+  });
+}
+
 export async function llmChat(
   systemPrompt: string,
   messages: { role: 'user' | 'assistant'; content: string }[],
   opts: { maxTokens?: number; jsonMode?: boolean; onRateLimit?: (secs: number) => void } = {}
 ): Promise<string> {
   const prompt = opts.jsonMode ? systemPrompt + JSON_ONLY_DIRECTIVE : systemPrompt;
-  // Walk the Gemini ladder first, then Groq. Each Gemini model is a separate
-  // quota bucket, so a model that's out for the day costs one fast 429 before
-  // the next one serves the request.
   const errs: string[] = [];
-  if (GEMINI_API_KEY) {
+  let answered = false;
+
+  // Each Gemini model is its own quota bucket, so trying them in sequence is
+  // still right — it's making GROQ wait behind them that was wrong.
+  const viaGemini = (async () => {
+    if (!GEMINI_API_KEY) throw new Error('no Gemini key');
     for (const model of orderedModels()) {
-      try { return await geminiChat(prompt, messages, { ...opts, model }); }
-      catch (e) {
-        // Keep the reason. Swallowing it entirely meant a Groq-side failure
-        // gave no hint that Gemini had already gone down.
+      try {
+        const out = await geminiChat(prompt, messages, { ...opts, model });
+        answered = true;
+        return out;
+      } catch (e) {
         const m = e instanceof Error ? e.message : 'unknown';
         errs.push(`${model}: ${m}`);
-        console.warn(`[Prism] ${model} failed, trying next provider:`, m);
+        console.warn(`[llm] ${model} failed:`, m);
       }
     }
+    throw new Error('Gemini ladder exhausted');
+  })();
+
+  const viaGroq = (async () => {
+    if (!GROQ_API_KEY) throw new Error('no Groq key');
+    await sleep(HEDGE_AFTER_MS);
+    // Gemini already delivered while we waited — don't spend a request.
+    if (answered) throw new Error('not needed');
+    if (errs.length) opts.onRateLimit?.(-1);   // tell the UI we're on backup
+    const out = await groqChat(prompt, messages, opts);
+    answered = true;
+    return out;
+  })();
+
+  try {
+    return await firstSuccess([viaGemini, viaGroq]);
+  } catch (e) {
+    const base = e instanceof Error ? e.message : 'All providers failed';
+    throw new Error(errs.length ? `${base} (Gemini: ${errs.join('; ')})` : base);
   }
-  if (GROQ_API_KEY) {
-    // Everything on the Gemini ladder is out — tell the UI before the slower
-    // fallback runs, so a long wait isn't silent.
-    if (errs.length) opts.onRateLimit?.(-1);
-    try { return await groqChat(prompt, messages, opts); }
-    catch (e) {
-      if (e instanceof Error && errs.length) e.message = `${e.message} (Gemini: ${errs.join('; ')})`;
-      throw e;
-    }
-  }
-  throw new Error(errs.length ? `No provider available (${errs.join('; ')})` : 'No AI provider available');
 }
 
 /**
