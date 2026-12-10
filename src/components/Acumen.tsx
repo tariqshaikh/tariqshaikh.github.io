@@ -1,0 +1,464 @@
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { Link } from 'react-router-dom';
+import { ChevronLeft, ArrowRight, Check, SkipForward } from 'lucide-react';
+import { WORDS, type WordItem } from '../data/acumenWords';
+
+/**
+ * Acumen — Reach.
+ *
+ * Milestone 1 of the PRD in docs/articulation-prd.md. Shows a meaning, takes
+ * the word, against a clock. Deliberately the narrowest useful slice: it
+ * exists to test the central hypothesis — that the gap is retrieval under
+ * pressure rather than vocabulary breadth — and the only way to test that is
+ * to measure reach time over weeks and see whether it falls.
+ *
+ * Everything here that isn't the Reach screen is the shared engine: item
+ * selection, scoring, history, progress. Hone, Parse and Take are meant to be
+ * surfaces over this, not new builds.
+ */
+
+// ─── Model ───────────────────────────────────────────────────────────────────
+
+type Outcome = 'hit' | 'near' | 'blank';
+
+interface Attempt {
+  word: string;
+  outcome: Outcome;
+  /** ms from the item appearing to a correct answer. Null when blank. */
+  reachMs: number | null;
+  at: number;
+}
+
+interface Session { at: number; attempts: Attempt[] }
+
+interface Store { sessions: Session[] }
+
+const KEY = 'acumen_v1';
+const SESSION_LEN = 10;
+/** A reach that takes longer than this is a blank in real conversation too —
+ *  nobody waits twelve seconds for you to find a word. */
+const PER_ITEM_MS = 12_000;
+
+function loadStore(): Store {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (Array.isArray(p?.sessions)) return { sessions: p.sessions };
+    }
+  } catch { /* fall through */ }
+  return { sessions: [] };
+}
+
+const norm = (s: string) => s.trim().toLowerCase().replace(/[^a-z]/g, '');
+
+// ─── Scoring ─────────────────────────────────────────────────────────────────
+
+/**
+ * A near-miss is not a blank. Reaching for `aggravate` when the word was
+ * `exacerbate` is a different event from reaching and finding nothing — the
+ * first is a register miss, the second is the failure being trained. Scoring
+ * them the same would hide exactly the signal this is built to measure.
+ */
+function judge(item: WordItem, typed: string): Outcome {
+  const t = norm(typed);
+  if (!t) return 'blank';
+  if (t === norm(item.word)) return 'hit';
+  if (item.near?.some(n => norm(n) === t)) return 'near';
+  // Tolerate a trailing inflection: "exacerbated" for "exacerbate".
+  if (t.startsWith(norm(item.word)) && t.length - norm(item.word).length <= 2) return 'hit';
+  return 'blank';
+}
+
+// ─── Derived stats ───────────────────────────────────────────────────────────
+
+const median = (xs: number[]) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+};
+
+function statsFor(sessions: Session[]) {
+  const attempts = sessions.flatMap(s => s.attempts);
+  const reaches = attempts.filter(a => a.reachMs != null).map(a => a.reachMs!);
+  return {
+    sessions: sessions.length,
+    attempts: attempts.length,
+    medianReach: median(reaches),
+    blanks: attempts.filter(a => a.outcome === 'blank').length,
+    blankRate: attempts.length ? attempts.filter(a => a.outcome === 'blank').length / attempts.length : 0,
+  };
+}
+
+/** Correct on three separate days — not three times in one sitting, which
+ *  only proves short-term memory. */
+function ownedWords(sessions: Session[]): Set<string> {
+  const days = new Map<string, Set<string>>();
+  for (const s of sessions) {
+    const day = new Date(s.at).toDateString();
+    for (const a of s.attempts) {
+      if (a.outcome !== 'hit') continue;
+      if (!days.has(a.word)) days.set(a.word, new Set());
+      days.get(a.word)!.add(day);
+    }
+  }
+  return new Set([...days.entries()].filter(([, d]) => d.size >= 3).map(([w]) => w));
+}
+
+/**
+ * Pick the next ten. Weighted towards words that have been missed and away
+ * from words already owned, so a session stays useful rather than becoming a
+ * victory lap over things you know.
+ */
+function pickItems(sessions: Session[], n = SESSION_LEN): WordItem[] {
+  const owned = ownedWords(sessions);
+  const missed = new Map<string, number>();
+  for (const s of sessions) {
+    for (const a of s.attempts) {
+      if (a.outcome !== 'hit') missed.set(a.word, (missed.get(a.word) ?? 0) + 1);
+    }
+  }
+  const scored = WORDS.map(w => ({
+    w,
+    score: (missed.get(w.word) ?? 0) * 3 + (owned.has(w.word) ? -4 : 0) + Math.random() * 2,
+  }));
+  scored.sort((a, b) => b.score - a.score);
+
+  // Never put a word and its own near-synonym in the same set. Several pairs
+  // list each other — crisp/terse, blunt/candid, murky/opaque — and that
+  // overlap is deliberate, since distinguishing them is the skill. But both
+  // arriving in one ten-word set would make the second feel like a trick
+  // rather than a lesson.
+  //
+  // The adjacency has to be SYMMETRIC. Listing is one-directional in the
+  // data — `attenuate` names `blunt` among its near-misses, `blunt` doesn't
+  // name `attenuate` — so blocking only in the direction the data happens to
+  // run let 23 pairs through in 300 generated sets.
+  const adjacent = new Map<string, Set<string>>();
+  const link = (a: string, b: string) => {
+    if (!adjacent.has(a)) adjacent.set(a, new Set());
+    adjacent.get(a)!.add(b);
+  };
+  for (const w of WORDS) {
+    for (const nr of w.near ?? []) {
+      link(w.word.toLowerCase(), nr.toLowerCase());
+      link(nr.toLowerCase(), w.word.toLowerCase());
+    }
+  }
+
+  const chosen: WordItem[] = [];
+  const blocked = new Set<string>();
+  for (const { w } of scored) {
+    if (chosen.length >= n) break;
+    const key = w.word.toLowerCase();
+    if (blocked.has(key)) continue;
+    chosen.push(w);
+    blocked.add(key);
+    for (const nb of adjacent.get(key) ?? []) blocked.add(nb);
+  }
+  // Shuffle, so the order isn't itself a hint about which you keep missing.
+  return chosen.sort(() => Math.random() - 0.5);
+}
+
+// ─── Screens ─────────────────────────────────────────────────────────────────
+
+type View = 'home' | 'drill' | 'done';
+
+export default function Acumen() {
+  const [store, setStore] = useState<Store>(loadStore);
+  const [view, setView] = useState<View>('home');
+  const [items, setItems] = useState<WordItem[]>([]);
+  const [idx, setIdx] = useState(0);
+  const [typed, setTyped] = useState('');
+  const [attempts, setAttempts] = useState<Attempt[]>([]);
+  const [revealed, setRevealed] = useState<Outcome | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const startedAt = useRef(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    try { localStorage.setItem(KEY, JSON.stringify(store)); } catch { /* quota */ }
+  }, [store]);
+
+  const item = items[idx];
+  const owned = useMemo(() => ownedWords(store.sessions), [store.sessions]);
+
+  // Per-item clock. Also drives the timeout, so a stall is recorded as the
+  // blank it would be in a real conversation.
+  useEffect(() => {
+    if (view !== 'drill' || revealed) return;
+    startedAt.current = Date.now();
+    setElapsed(0);
+    const t = setInterval(() => {
+      const ms = Date.now() - startedAt.current;
+      setElapsed(ms);
+      if (ms >= PER_ITEM_MS) { clearInterval(t); settle('blank'); }
+    }, 100);
+    return () => clearInterval(t);
+  }, [view, idx, revealed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const settle = useCallback((outcome: Outcome) => {
+    const reachMs = outcome === 'blank' ? null : Date.now() - startedAt.current;
+    setAttempts(a => [...a, { word: items[idx]?.word ?? '', outcome, reachMs, at: Date.now() }]);
+    setRevealed(outcome);
+  }, [items, idx]);
+
+  const submit = () => {
+    if (revealed || !item) return;
+    const o = judge(item, typed);
+    // An empty box is a skip, not a wrong answer; both are blanks.
+    settle(o);
+  };
+
+  const next = () => {
+    setTyped('');
+    setRevealed(null);
+    if (idx + 1 >= items.length) {
+      setStore(s => ({ sessions: [...s.sessions, { at: Date.now(), attempts }] }));
+      setView('done');
+    } else {
+      setIdx(i => i + 1);
+      setTimeout(() => inputRef.current?.focus(), 40);
+    }
+  };
+
+  const start = () => {
+    setItems(pickItems(store.sessions));
+    setIdx(0); setTyped(''); setAttempts([]); setRevealed(null);
+    setView('drill');
+    setTimeout(() => inputRef.current?.focus(), 60);
+  };
+
+  const all = statsFor(store.sessions);
+  const recent = statsFor(store.sessions.slice(-7));
+  const prior = statsFor(store.sessions.slice(-14, -7));
+
+  return (
+    <div className="flex h-dvh flex-col bg-white text-neutral-900">
+      <header className="flex shrink-0 items-center justify-between border-b border-neutral-200 px-5 py-3">
+        <div className="flex items-baseline gap-2.5">
+          <h1 className="text-[15px] font-semibold tracking-tight">Acumen</h1>
+          <span className="text-[11px] text-neutral-400">Reach</span>
+        </div>
+        <Link to="/" className="flex items-center gap-1 text-[11px] uppercase tracking-wider text-neutral-400 hover:text-neutral-900">
+          <ChevronLeft size={13} /> Portfolio
+        </Link>
+      </header>
+
+      <main className="min-h-0 flex-1 overflow-y-auto">
+        {view === 'home' && (
+          <Home stats={all} recent={recent} prior={prior} owned={owned.size} onStart={start} />
+        )}
+
+        {view === 'drill' && item && (
+          <Drill
+            item={item} idx={idx} total={items.length}
+            typed={typed} setTyped={setTyped}
+            revealed={revealed} elapsed={elapsed}
+            inputRef={inputRef}
+            onSubmit={submit} onSkip={() => settle('blank')} onNext={next}
+          />
+        )}
+
+        {view === 'done' && (
+          <Done attempts={attempts} items={items} onAgain={start} onHome={() => setView('home')} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+// ─── Home ────────────────────────────────────────────────────────────────────
+
+function Home({ stats, recent, prior, owned, onStart }: {
+  stats: ReturnType<typeof statsFor>;
+  recent: ReturnType<typeof statsFor>;
+  prior: ReturnType<typeof statsFor>;
+  owned: number;
+  onStart: () => void;
+}) {
+  const delta = recent.medianReach != null && prior.medianReach != null
+    ? recent.medianReach - prior.medianReach
+    : null;
+
+  return (
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <p className="mb-1 text-[13px] text-neutral-500">
+        You have the meaning. Find the word, before the clock does.
+      </p>
+      <p className="mb-8 text-[12px] text-neutral-400">
+        Ten words. About five minutes. {SESSION_LEN * PER_ITEM_MS / 60000 | 0} minutes at worst.
+      </p>
+
+      <button onClick={onStart}
+        className="mb-10 flex w-full items-center justify-center gap-2 rounded-full bg-neutral-900 py-3 text-[13px] text-white transition-colors hover:bg-neutral-800">
+        {stats.sessions ? 'Start today’s set' : 'Start your first set'} <ArrowRight size={15} />
+      </button>
+
+      {stats.sessions === 0 ? (
+        <p className="text-center text-[12px] text-neutral-400">
+          No history yet. The number that matters is how long you take to reach a
+          word — it only means something after a week or two.
+        </p>
+      ) : (
+        <div className="grid grid-cols-3 gap-3">
+          <Stat
+            label="Median reach"
+            value={recent.medianReach != null ? `${(recent.medianReach / 1000).toFixed(1)}s` : '—'}
+            note={delta != null ? `${delta < 0 ? '↓' : '↑'} ${Math.abs(delta / 1000).toFixed(1)}s vs prior week` : 'last 7 sets'}
+            good={delta != null ? delta < 0 : undefined}
+          />
+          <Stat
+            label="Blanks"
+            value={`${Math.round(recent.blankRate * 100)}%`}
+            note="of words reached for"
+          />
+          <Stat label="Words owned" value={String(owned)} note="correct on 3 separate days" />
+        </div>
+      )}
+
+      <p className="mt-10 text-[11px] leading-relaxed text-neutral-400">
+        Showing up matters more than the score. A set you half-remember still
+        counts; a set you skip doesn’t cost you anything but the rep.
+      </p>
+    </div>
+  );
+}
+
+function Stat({ label, value, note, good }: { label: string; value: string; note: string; good?: boolean }) {
+  return (
+    <div className="rounded-xl border border-neutral-200 p-3">
+      <div className={`text-[20px] leading-none ${good === true ? 'text-emerald-700' : good === false ? 'text-amber-700' : ''}`}>
+        {value}
+      </div>
+      <div className="mt-1.5 text-[10px] uppercase tracking-wider text-neutral-500">{label}</div>
+      <div className="mt-0.5 text-[10px] text-neutral-400">{note}</div>
+    </div>
+  );
+}
+
+// ─── Drill ───────────────────────────────────────────────────────────────────
+
+function Drill({ item, idx, total, typed, setTyped, revealed, elapsed, inputRef, onSubmit, onSkip, onNext }: {
+  item: WordItem; idx: number; total: number;
+  typed: string; setTyped: (s: string) => void;
+  revealed: Outcome | null; elapsed: number;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  onSubmit: () => void; onSkip: () => void; onNext: () => void;
+}) {
+  const left = Math.max(0, PER_ITEM_MS - elapsed);
+  const frac = left / PER_ITEM_MS;
+
+  return (
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <div className="mb-8 flex items-center justify-between">
+        <span className="text-[11px] uppercase tracking-wider text-neutral-400">{idx + 1} of {total}</span>
+        <span className={`text-[11px] tabular-nums ${frac < 0.25 ? 'text-amber-700' : 'text-neutral-400'}`}>
+          {revealed ? '—' : `${(left / 1000).toFixed(1)}s`}
+        </span>
+      </div>
+
+      {/* A bar rather than a countdown number: pressure you feel without a
+          digit to stare at instead of thinking. */}
+      <div className="mb-8 h-0.5 w-full overflow-hidden rounded bg-neutral-100">
+        <div className="h-full bg-neutral-900 transition-[width] duration-100 ease-linear"
+          style={{ width: revealed ? '0%' : `${frac * 100}%` }} />
+      </div>
+
+      <p className="mb-8 text-[19px] leading-snug">{item.meaning}</p>
+
+      <input
+        ref={inputRef} value={typed} disabled={!!revealed}
+        onChange={e => setTyped(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') (revealed ? onNext() : onSubmit()); }}
+        placeholder="the word…"
+        className="w-full border-b border-neutral-300 pb-2 text-[18px] outline-none transition-colors placeholder:text-neutral-300 focus:border-neutral-900 disabled:text-neutral-400"
+      />
+
+      {!revealed && (
+        <div className="mt-6 flex items-center gap-3">
+          <button onClick={onSubmit} disabled={!typed.trim()}
+            className="rounded-full bg-neutral-900 px-5 py-2 text-[12px] text-white disabled:bg-neutral-100 disabled:text-neutral-400">
+            Answer
+          </button>
+          <button onClick={onSkip}
+            className="flex items-center gap-1.5 text-[12px] text-neutral-400 hover:text-neutral-900">
+            <SkipForward size={13} /> Can’t reach it
+          </button>
+        </div>
+      )}
+
+      {revealed && (
+        <div className="mt-6">
+          <div className={`mb-3 flex items-center gap-2 text-[13px] ${
+            revealed === 'hit' ? 'text-emerald-700' : revealed === 'near' ? 'text-amber-700' : 'text-neutral-500'
+          }`}>
+            {revealed === 'hit' && <><Check size={15} /> {item.word}</>}
+            {revealed === 'near' && <>Close — the word was <b className="font-semibold">{item.word}</b></>}
+            {revealed === 'blank' && <>The word was <b className="font-semibold text-neutral-900">{item.word}</b></>}
+          </div>
+
+          {item.near && (
+            <p className="mb-5 text-[12px] leading-relaxed text-neutral-400">
+              Near but not it: {item.near.join(' · ')} — each means something slightly different.
+            </p>
+          )}
+
+          <button onClick={onNext}
+            className="flex items-center gap-2 rounded-full bg-neutral-900 px-5 py-2 text-[12px] text-white">
+            {idx + 1 >= total ? 'Finish' : 'Next'} <ArrowRight size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Done ────────────────────────────────────────────────────────────────────
+
+function Done({ attempts, items, onAgain, onHome }: {
+  attempts: Attempt[]; items: WordItem[]; onAgain: () => void; onHome: () => void;
+}) {
+  const hits = attempts.filter(a => a.outcome === 'hit').length;
+  const nears = attempts.filter(a => a.outcome === 'near').length;
+  const blanks = attempts.filter(a => a.outcome === 'blank').length;
+  const reach = median(attempts.filter(a => a.reachMs != null).map(a => a.reachMs!));
+  const byWord = Object.fromEntries(items.map(i => [i.word, i]));
+
+  return (
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <h2 className="mb-6 text-[15px] font-medium">Set complete</h2>
+
+      <div className="mb-8 grid grid-cols-3 gap-3">
+        <Stat label="Reached" value={`${hits + nears}/${attempts.length}`} note={nears ? `${nears} close` : 'clean'} />
+        <Stat label="Blanks" value={String(blanks)} note="couldn’t reach" />
+        <Stat label="Median reach" value={reach != null ? `${(reach / 1000).toFixed(1)}s` : '—'} note="this set" />
+      </div>
+
+      {blanks > 0 && (
+        <>
+          <p className="mb-2 text-[10px] uppercase tracking-wider text-neutral-400">Worth another look</p>
+          <div className="mb-8 divide-y divide-neutral-100 rounded-xl border border-neutral-200">
+            {attempts.filter(a => a.outcome === 'blank').map((a, i) => (
+              <div key={i} className="px-4 py-2.5">
+                <div className="text-[13px] font-medium">{a.word}</div>
+                <div className="text-[11.5px] text-neutral-500">{byWord[a.word]?.meaning}</div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <div className="flex gap-2">
+        <button onClick={onAgain}
+          className="flex-1 rounded-full bg-neutral-900 py-2.5 text-[12px] text-white hover:bg-neutral-800">
+          Another set
+        </button>
+        <button onClick={onHome}
+          className="rounded-full border border-neutral-200 px-5 text-[12px] text-neutral-600 hover:border-neutral-900 hover:text-neutral-900">
+          Done
+        </button>
+      </div>
+    </div>
+  );
+}
