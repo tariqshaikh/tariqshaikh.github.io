@@ -1,8 +1,43 @@
-# PRD — Articulation Trainer
+# PRD — Acumen
 
-**Working title:** none yet
-**Status:** draft v0.1, from the discovery session of 2026-12-10
+**Status:** draft v0.2, from the discovery session of 2026-12-10
 **Owner:** Tariq Shaikh
+
+## 0. The name
+
+**Acumen** — from Latin *acuere*, "to sharpen", from *acus*, **a needle**.
+Precision as the root idea, which is the whole product.
+
+Chosen over roughly forty candidates. What the search ruled out and why is
+worth keeping, because it maps the territory:
+
+- **Taken outright:** Lexicon (4+ apps), Etym (an etymology app already),
+  Cadence (3+, one of them doing filler-word detection in five minutes a day
+  — the closest thing to a direct competitor found), Lexis (Reed Elsevier
+  trademark *and* vocabulary apps), Loqui (4 apps, one of them language
+  learning by speaking), Lemma (dictionary aggregator).
+- **Rejected on meaning:** *Cognition* named the faculty that already works —
+  the owner's ideas are fine, the crossing is the problem. *Colloquy* means a
+  conversation between people; this is solo practice. *Parse* and *Parser*
+  describe taking a sentence apart, which is half the product, and are owned
+  by programming in every search result.
+
+**Clearance:** no vocabulary, speaking or education app named Acumen found.
+Existing ACUMEN trademarks are all in unrelated classes — banking software,
+healthcare SaaS, engines, workforce analytics. Fine for a personal app and
+portfolio piece; a commercial software release would need a real trademark
+review first.
+
+### The games
+
+Four one-syllable names under Acumen, each the verb of what it trains:
+
+| Game | Was | Trains |
+|---|---|---|
+| **Reach** | Blank Drill | Retrieval — and *reach* is the owner's own word for the failure, and the name of the primary metric |
+| **Hone** | Precision Swap | Register and judgement — shares its sense with *acuere*, to sharpen |
+| **Parse** | Say It In Twelve | Composition — parsing is literally taking a sentence apart and rebuilding it |
+| **Take** | Clean Take | Delivery — spoken, one take, filler count |
 
 ---
 
@@ -97,7 +132,7 @@ perfection. No punishing streak that collapses after one missed day — that is
 how daily habits are lost rather than kept.
 
 **5. Typed now, spoken designed-for.**
-Typing was chosen for convenience, then partly reversed (see Clean Take). The
+Typing was chosen for convenience, then partly reversed (see Take). The
 input layer must be swappable so a drill can take speech later without a
 rewrite.
 
@@ -112,22 +147,22 @@ Each additional game is a new *surface* over working machinery.
 
 | Game | Trains | Input | Scored on |
 |---|---|---|---|
-| **Blank Drill** | Retrieval | Typed | Time-to-reach, hit rate |
-| **Precision Swap** | Register, judgement | Typed | Precision vs the flat original |
-| **Say It In Twelve** | Composition | Typed | Did the meaning survive the cut |
-| **Clean Take** | Delivery | **Spoken** | Fillers per minute, pace |
+| **Reach** | Retrieval | Typed | Time-to-reach, hit rate |
+| **Hone** | Register, judgement | Typed | Precision vs the flat original |
+| **Parse** | Composition | Typed | Did the meaning survive the cut |
+| **Take** | Delivery | **Spoken** | Fillers per minute, pace |
 
-**Blank Drill** — shown a meaning, seconds to produce the word. The most
+**Reach** — shown a meaning, seconds to produce the word. The most
 direct training for the named failure and the easiest to measure honestly.
 
-**Precision Swap** — given a flat sentence, produce the sharper word. Closest
+**Hone** — given a flat sentence, produce the sharper word. Closest
 to what actually happens: a flatter substitute goes out and the downgrade is
 felt. Trains judgement, not just recall.
 
-**Say It In Twelve** — a rambling thought, landed in twelve words or fewer.
+**Parse** — a rambling thought, landed in twelve words or fewer.
 The only drill aimed at the collapsed sentence.
 
-**Clean Take** — speak for 45 seconds on a prompt; get filler count, pace, and
+**Take** — speak for 45 seconds on a prompt; get filler count, pace, and
 a tightened version of what you said. Added at the owner's request: *"I'd like
 to hear my words and stop saying 'like' or unnecessary things."* The only
 drill touching delivery rather than word choice.
@@ -145,7 +180,7 @@ missing."** So the headline number is the one that maps to it.
 
 - **Reach time** — median ms to a correct answer. Primary.
 - **Blanks** — skips and timeouts per session. The owner's own metric.
-- **Fillers per minute** — Clean Take only.
+- **Fillers per minute** — Take only.
 - **Words owned** — retrieved correctly on three separate days. Accumulating,
   so a bad day subtracts nothing.
 
@@ -180,7 +215,7 @@ An LLM asked for "a better word" will reliably produce *eloquently*.
 model selects from the pool; it does not invent.
 
 **Feasibility — three known unknowns.**
-1. *Scoring open answers.* Precision Swap has several defensible answers. Needs
+1. *Scoring open answers.* Hone has several defensible answers. Needs
    an LLM judge or curated answer sets; the judge must be checked against
    hand-scored examples before it is trusted.
 2. *Speech capture.* Browser speech recognition is free and local — no
@@ -202,8 +237,8 @@ person. Neither depends on an audience.
    alongside Prism, Homebase, Waves, Orbit and Slop Bowl. Recommendation: a
    route, to reuse auth, persistence, deploy and the shared LLM module.
 2. **Launch scope** — all four games, or two plus the engine. Recommendation:
-   **Blank Drill and Clean Take first.** They cover the two most distinct
-   failures, and Clean Take is the one with no equivalent elsewhere.
+   **Reach and Take first.** They cover the two most distinct
+   failures, and Take is the one with no equivalent elsewhere.
 3. **Name** — deferred by the owner.
 
 ---
@@ -213,13 +248,13 @@ person. Neither depends on an audience.
 **Milestone 0 — the engine.** Word pool with register tags, session runner,
 scoring, progress storage. No game yet. Everything else is a surface on this.
 
-**Milestone 1 — Blank Drill.** Timed meaning → word. First real measure of
+**Milestone 1 — Reach.** Timed meaning → word. First real measure of
 reach time. The first honest answer to "is the hypothesis in §2 right?"
 
-**Milestone 2 — Clean Take.** Speech capture, filler counting, pace. Highest
+**Milestone 2 — Take.** Speech capture, filler counting, pace. Highest
 novelty and the only delivery-facing drill.
 
-**Milestone 3 — Precision Swap and Say It In Twelve.** Both are surfaces over
+**Milestone 3 — Hone and Parse.** Both are surfaces over
 the Milestone 0 engine; neither should need new infrastructure.
 
 **Milestone 4 — the verdict.** After four weeks of real use, check whether
