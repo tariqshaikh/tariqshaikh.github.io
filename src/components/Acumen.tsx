@@ -342,7 +342,9 @@ export default function Acumen() {
         )}
 
         {view === 'done' && (
-          <Done attempts={attempts} items={items} onAgain={start} onHome={() => setView('words')} />
+          <Done attempts={attempts} items={items}
+            saved={store.saved} onToggleSave={toggleSave}
+            onAgain={start} onHome={() => setView('words')} />
         )}
       </main>
     </div>
@@ -464,6 +466,7 @@ function Learn({ marks, owned, saved, onToggleSave, onMark, onDone }: {
   const [i, setI] = useState(0);
   const w = queue[i];
   const mark = marks[w.word];
+  const isSaved = saved.includes(w.word);
 
   const go = (d: number) => setI(x => Math.min(queue.length - 1, Math.max(0, x + d)));
   const decide = (m: Mark) => { onMark(w.word, m); if (i < queue.length - 1) go(1); };
@@ -507,11 +510,15 @@ function Learn({ marks, owned, saved, onToggleSave, onMark, onDone }: {
         )}
       </div>
 
+      {/* Two opposite actions, no third. "Drill me on this" used to sit
+          here and did almost exactly what Keep does — weight the word up —
+          but invisibly, with no list to show for it. Keep now writes the
+          same flag, so nothing previously marked is lost. */}
       <div className="mb-8 flex gap-2">
-        <button onClick={() => decide('learning')}
+        <button onClick={() => { onToggleSave(w.word); if (!isSaved) decide('learning'); }}
           className="flex-1 rounded-full py-2.5 text-[12px] text-white transition-opacity hover:opacity-90"
-          style={{ background: mark === 'learning' ? GRADIENT : C.ink }}>
-          {mark === 'learning' ? 'Drilling this ✓' : 'Drill me on this'}
+          style={{ background: isSaved ? GRADIENT : C.ink }}>
+          {isSaved ? 'In your dictionary ✓' : 'Keep this word'}
         </button>
         <button onClick={() => decide('known')}
           className="flex-1 rounded-full border py-2.5 text-[12px] transition-colors hover:opacity-80"
@@ -821,8 +828,10 @@ function Drill({ item, idx, total, typed, setTyped, revealed, elapsed, inputRef,
 
 // ─── Done ────────────────────────────────────────────────────────────────────
 
-function Done({ attempts, items, onAgain, onHome }: {
-  attempts: Attempt[]; items: WordItem[]; onAgain: () => void; onHome: () => void;
+function Done({ attempts, items, saved, onToggleSave, onAgain, onHome }: {
+  attempts: Attempt[]; items: WordItem[];
+  saved: string[]; onToggleSave: (w: string) => void;
+  onAgain: () => void; onHome: () => void;
 }) {
   const hits = attempts.filter(a => a.outcome === 'hit').length;
   const nears = attempts.filter(a => a.outcome === 'near').length;
@@ -842,12 +851,15 @@ function Done({ attempts, items, onAgain, onHome }: {
 
       {blanks > 0 && (
         <>
-          <p className="mb-2 text-[10px] uppercase tracking-wider text-neutral-400">Worth another look</p>
+          <p className="mb-2 text-[10px] uppercase tracking-wider" style={{ color: C.muted }}>Worth another look</p>
           <div className="mb-8 divide-y rounded-xl border" style={{ borderColor: C.line, background: C.card }}>
             {attempts.filter(a => a.outcome === 'blank').map((a, i) => (
-              <div key={i} className="px-4 py-2.5">
-                <div className="text-[13px] font-medium">{a.word}</div>
-                <div className="text-[11.5px] text-neutral-500">{byWord[a.word]?.meaning}</div>
+              <div key={i} className="flex items-start gap-3 px-4 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium">{a.word}</div>
+                  <div className="text-[11.5px]" style={{ color: C.muted }}>{byWord[a.word]?.meaning}</div>
+                </div>
+                <SaveButton saved={saved.includes(a.word)} onClick={() => onToggleSave(a.word)} />
               </div>
             ))}
           </div>
