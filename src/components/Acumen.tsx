@@ -492,21 +492,7 @@ function Learn({ marks, owned, saved, onToggleSave, onMark, onDone }: {
           <SaveButton saved={saved.includes(w.word)} onClick={() => onToggleSave(w.word)} />
         </div>
 
-        <p className="mb-5 text-[15px] leading-snug">{w.meaning}</p>
-
-        {w.near && (
-          <>
-            <p className="mb-1.5 text-[10px] uppercase tracking-wider" style={{ color: C.muted }}>
-              Close, but not the same
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {w.near.map(n => (
-                <span key={n} className="rounded-full border px-2.5 py-1 text-[12px]"
-                  style={{ borderColor: C.line, color: C.muted }}>{n}</span>
-              ))}
-            </div>
-          </>
-        )}
+        <WordDetail w={w} />
       </div>
 
       {/* Two opposite actions, no third. "Drill me on this" used to sit
@@ -560,6 +546,68 @@ function SaveButton({ saved, onClick, label }: { saved: boolean; onClick: () => 
   );
 }
 
+
+/**
+ * Everything known about a word, in one place.
+ *
+ * Shared by Learn and the dictionary deliberately — two renderings of the
+ * same thing drift, and the next game should inherit this rather than
+ * reinvent it. Origin renders only when it exists: three words have none
+ * because I wasn't confident enough to write one, and a plausible invented
+ * etymology is worse than a gap, since it would be memorised as fact.
+ */
+function WordDetail({ w, compact }: { w: WordItem; compact?: boolean }) {
+  return (
+    <>
+      <p className={`${compact ? 'text-[12.5px]' : 'text-[15px]'} leading-snug`}>{w.meaning}</p>
+
+      {w.examples && (
+        <ul className={`mt-3 space-y-1.5 border-l pl-3`} style={{ borderColor: C.line }}>
+          {w.examples.map((ex, i) => (
+            <li key={i} className={`${compact ? 'text-[11.5px]' : 'text-[13px]'} italic leading-snug`}
+              style={{ color: C.muted }}>
+              {ex}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {w.origin && (
+        <div className="mt-4">
+          <p className="mb-1 text-[9.5px] uppercase tracking-[0.14em]" style={{ color: C.muted }}>Origin</p>
+          <p className={`${compact ? 'text-[11.5px]' : 'text-[12.5px]'} leading-relaxed`} style={{ color: C.muted }}>
+            {renderEmphasis(w.origin)}
+          </p>
+        </div>
+      )}
+
+      {w.near && (
+        <div className="mt-4">
+          <p className="mb-1.5 text-[9.5px] uppercase tracking-[0.14em]" style={{ color: C.muted }}>
+            Close, but not the same
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {w.near.map(n => (
+              <span key={n} className="rounded-full border px-2.5 py-1 text-[11.5px]"
+                style={{ borderColor: C.line, color: C.muted }}>{n}</span>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Origins use *italics* for the source word and **bold** for English
+ *  relatives. Rendering them beats showing raw asterisks. */
+function renderEmphasis(text: string): React.ReactNode[] {
+  return text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g).filter(Boolean).map((part, i) => {
+    if (part.startsWith('**')) return <b key={i} style={{ color: C.ink, fontWeight: 600 }}>{part.slice(2, -2)}</b>;
+    if (part.startsWith('*')) return <i key={i}>{part.slice(1, -1)}</i>;
+    return <span key={i}>{part}</span>;
+  });
+}
+
 // ─── Dictionary ──────────────────────────────────────────────────────────────
 
 /**
@@ -600,14 +648,14 @@ function Dictionary({ saved, owned, onToggle, onBack }: {
             {items.map(w => (
               <div key={w.word} className="flex items-start gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-2">
+                  <div className="mb-1 flex items-baseline gap-2">
                     <span className="text-[14px] font-medium">{w.word}</span>
                     {owned.has(w.word) && (
                       <span className="rounded-full px-1.5 py-0.5 text-[9px] uppercase tracking-wider"
                         style={{ background: `${C.hit}14`, color: C.hit }}>owned</span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-[12px] leading-snug" style={{ color: C.muted }}>{w.meaning}</p>
+                  <WordDetail w={w} compact />
                 </div>
                 <SaveButton saved onClick={() => onToggle(w.word)} label={false} />
               </div>
