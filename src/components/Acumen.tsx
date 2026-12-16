@@ -307,7 +307,6 @@ export default function Acumen() {
         {view === 'words' && (
           <WordsMenu
             stats={all} recent={recent} prior={prior} owned={owned.size}
-            learning={Object.values(store.marks).filter(m => m === 'learning').length}
             savedCount={store.saved.length}
             onLearn={() => setView('learn')} onDrill={start}
             onDictionary={() => setView('dictionary')}
@@ -626,12 +625,11 @@ function Dictionary({ saved, owned, onToggle, onBack }: {
 
 // ─── Words menu ────────────────────────────────────────────────────────────────────
 
-function WordsMenu({ stats, recent, prior, owned, learning, savedCount, onLearn, onDrill, onDictionary }: {
+function WordsMenu({ stats, recent, prior, owned, savedCount, onLearn, onDrill, onDictionary }: {
   stats: ReturnType<typeof statsFor>;
   recent: ReturnType<typeof statsFor>;
   prior: ReturnType<typeof statsFor>;
   owned: number;
-  learning: number;
   savedCount: number;
   onLearn: () => void;
   onDrill: () => void;
@@ -659,8 +657,7 @@ function WordsMenu({ stats, recent, prior, owned, learning, savedCount, onLearn,
           <span className="text-[10.5px] uppercase tracking-wider" style={{ color: C.muted }}>No clock</span>
         </div>
         <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
-          Meet new words and what they're near. Flag any you want drilled.
-          {learning > 0 && <span style={{ color: C.accent }}> {learning} flagged.</span>}
+          Meet new words and what they sit near, with nothing on the clock.
         </p>
       </button>
 
