@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronLeft, ArrowRight, Check, SkipForward } from 'lucide-react';
+import { ChevronLeft, ArrowRight, Check, SkipForward, Bookmark, BookmarkCheck } from 'lucide-react';
 import { WORDS, type WordItem } from '../data/acumenWords';
 
 /**
@@ -59,7 +59,14 @@ interface Session { at: number; attempts: Attempt[] }
  *  two modes are one system rather than two unrelated screens. */
 type Mark = 'known' | 'learning';
 
-interface Store { sessions: Session[]; marks: Record<string, Mark> }
+interface Store {
+  sessions: Session[];
+  marks: Record<string, Mark>;
+  /** Words you chose to keep. Distinct from "owned", which is earned by
+   *  getting it right on three separate days — this is the list you build
+   *  on purpose, and the two deliberately disagree. */
+  saved: string[];
+}
 
 const KEY = 'acumen_v1';
 const SESSION_LEN = 10;
@@ -72,10 +79,10 @@ function loadStore(): Store {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const p = JSON.parse(raw);
-      if (Array.isArray(p?.sessions)) return { sessions: p.sessions, marks: p.marks ?? {} };
+      if (Array.isArray(p?.sessions)) return { sessions: p.sessions, marks: p.marks ?? {}, saved: p.saved ?? [] };
     }
   } catch { /* fall through */ }
-  return { sessions: [], marks: {} };
+  return { sessions: [], marks: {}, saved: [] };
 }
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/[^a-z]/g, '');
@@ -138,7 +145,7 @@ function ownedWords(sessions: Session[]): Set<string> {
  * from words already owned, so a session stays useful rather than becoming a
  * victory lap over things you know.
  */
-function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, n = SESSION_LEN): WordItem[] {
+function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, saved: string[] = [], n = SESSION_LEN): WordItem[] {
   const owned = ownedWords(sessions);
   const missed = new Map<string, number>();
   for (const s of sessions) {
@@ -154,6 +161,7 @@ function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, n = SE
       // comes up later. Without this, Learn would be a separate screen that
       // changed nothing.
       + (marks[w.word] === 'learning' ? 5 : marks[w.word] === 'known' ? -2 : 0)
+      + (saved.includes(w.word) ? 3 : 0)
       + Math.random() * 2,
   }));
   scored.sort((a, b) => b.score - a.score);
@@ -196,7 +204,7 @@ function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, n = SE
 
 // ─── Screens ─────────────────────────────────────────────────────────────────
 
-type View = 'tracks' | 'words' | 'numbers' | 'learn' | 'drill' | 'done';
+type View = 'tracks' | 'words' | 'numbers' | 'learn' | 'drill' | 'done' | 'dictionary';
 
 export default function Acumen() {
   const [store, setStore] = useState<Store>(loadStore);
@@ -256,8 +264,15 @@ export default function Acumen() {
     }
   };
 
+  const toggleSave = useCallback((word: string) => {
+    setStore(s2 => ({
+      ...s2,
+      saved: s2.saved.includes(word) ? s2.saved.filter(w => w !== word) : [word, ...s2.saved],
+    }));
+  }, []);
+
   const start = () => {
-    setItems(pickItems(store.sessions, store.marks));
+    setItems(pickItems(store.sessions, store.marks, store.saved));
     setIdx(0); setTyped(''); setAttempts([]); setRevealed(null);
     setView('drill');
     setTimeout(() => inputRef.current?.focus(), 60);
@@ -293,14 +308,22 @@ export default function Acumen() {
           <WordsMenu
             stats={all} recent={recent} prior={prior} owned={owned.size}
             learning={Object.values(store.marks).filter(m => m === 'learning').length}
+            savedCount={store.saved.length}
             onLearn={() => setView('learn')} onDrill={start}
+            onDictionary={() => setView('dictionary')}
           />
+        )}
+
+        {view === 'dictionary' && (
+          <Dictionary saved={store.saved} owned={owned} onToggle={toggleSave} onBack={() => setView('words')} />
         )}
 
         {view === 'learn' && (
           <Learn
             marks={store.marks}
             owned={owned}
+            saved={store.saved}
+            onToggleSave={toggleSave}
             onMark={(word, mark) => setStore(s2 => ({ ...s2, marks: { ...s2.marks, [word]: mark } }))}
             onDone={() => setView('words')}
           />
@@ -312,6 +335,8 @@ export default function Acumen() {
             typed={typed} setTyped={setTyped}
             revealed={revealed} elapsed={elapsed}
             inputRef={inputRef}
+            isSaved={store.saved.includes(item.word)}
+            onToggleSave={() => toggleSave(item.word)}
             onSubmit={submit} onSkip={() => settle('blank')} onNext={next}
           />
         )}
@@ -417,9 +442,11 @@ function Numbers({ onBack }: { onBack: () => void }) {
  * What you mark here feeds the drill's weighting directly, which is what stops
  * this being a glossary bolted onto the side.
  */
-function Learn({ marks, owned, onMark, onDone }: {
+function Learn({ marks, owned, saved, onToggleSave, onMark, onDone }: {
   marks: Record<string, Mark>;
   owned: Set<string>;
+  saved: string[];
+  onToggleSave: (word: string) => void;
   onMark: (word: string, mark: Mark) => void;
   onDone: () => void;
 }) {
@@ -449,15 +476,18 @@ function Learn({ marks, owned, onMark, onDone }: {
       </div>
 
       <div className="mb-5 rounded-2xl border p-6" style={{ borderColor: C.line, background: C.card }}>
-        <div className="mb-3 flex items-baseline gap-2.5">
-          <h2 className="text-[26px] font-semibold tracking-tight">{w.word}</h2>
-          <span className="rounded-full border px-2 py-0.5 text-[9.5px] uppercase tracking-wider"
-            style={{
-              borderColor: w.register === 'stretch' ? `${C.accent2}55` : C.line,
-              color: w.register === 'stretch' ? C.accent2 : C.muted,
-            }}>
-            {w.register === 'stretch' ? 'a reach' : 'everyday'}
-          </span>
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div className="flex items-baseline gap-2.5">
+            <h2 className="text-[26px] font-semibold tracking-tight">{w.word}</h2>
+            <span className="rounded-full border px-2 py-0.5 text-[9.5px] uppercase tracking-wider"
+              style={{
+                borderColor: w.register === 'stretch' ? `${C.accent2}55` : C.line,
+                color: w.register === 'stretch' ? C.accent2 : C.muted,
+              }}>
+              {w.register === 'stretch' ? 'a reach' : 'everyday'}
+            </span>
+          </div>
+          <SaveButton saved={saved.includes(w.word)} onClick={() => onToggleSave(w.word)} />
         </div>
 
         <p className="mb-5 text-[15px] leading-snug">{w.meaning}</p>
@@ -506,16 +536,99 @@ function Learn({ marks, owned, onMark, onDone }: {
   );
 }
 
+
+/** The same control wherever a word is on screen, so saving is one habit. */
+function SaveButton({ saved, onClick, label }: { saved: boolean; onClick: () => void; label?: boolean }) {
+  return (
+    <button onClick={onClick}
+      title={saved ? 'In your dictionary' : 'Save to your dictionary'}
+      className="flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors hover:opacity-80"
+      style={{
+        borderColor: saved ? C.accent : C.line,
+        color: saved ? C.accent : C.muted,
+        background: saved ? `${C.accent}0D` : 'transparent',
+      }}>
+      {saved ? <BookmarkCheck size={13} /> : <Bookmark size={13} />}
+      {label !== false && (saved ? 'Saved' : 'Keep')}
+    </button>
+  );
+}
+
+// ─── Dictionary ──────────────────────────────────────────────────────────────
+
+/**
+ * Words you chose to keep.
+ *
+ * Kept separate from "owned" on purpose. Owned is earned — three correct days
+ * — and the app decides it. This is the list you build deliberately, and the
+ * gap between the two is the interesting part: a word can be saved and not yet
+ * owned, which is precisely the list worth practising.
+ */
+function Dictionary({ saved, owned, onToggle, onBack }: {
+  saved: string[]; owned: Set<string>; onToggle: (w: string) => void; onBack: () => void;
+}) {
+  const items = saved
+    .map(w => WORDS.find(x => x.word === w))
+    .filter((w): w is WordItem => !!w);
+  const earned = items.filter(w => owned.has(w.word)).length;
+
+  return (
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <div className="mb-1 flex items-baseline justify-between">
+        <h2 className="text-[20px] font-semibold tracking-tight">My dictionary</h2>
+        <button onClick={onBack} className="text-[12px] hover:opacity-70" style={{ color: C.accent }}>Back</button>
+      </div>
+
+      {items.length === 0 ? (
+        <p className="pt-10 text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
+          Nothing saved yet. Hit <b style={{ color: C.ink }}>Keep</b> on any word —
+          in Learn, or the moment a drill reveals one you wish you'd had.
+        </p>
+      ) : (
+        <>
+          <p className="mb-6 text-[12px]" style={{ color: C.muted }}>
+            {items.length} saved · {earned} of them owned
+            <span className="ml-1 opacity-70">(right on three separate days)</span>
+          </p>
+          <div className="divide-y rounded-xl border" style={{ borderColor: C.line, background: C.card }}>
+            {items.map(w => (
+              <div key={w.word} className="flex items-start gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[14px] font-medium">{w.word}</span>
+                    {owned.has(w.word) && (
+                      <span className="rounded-full px-1.5 py-0.5 text-[9px] uppercase tracking-wider"
+                        style={{ background: `${C.hit}14`, color: C.hit }}>owned</span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[12px] leading-snug" style={{ color: C.muted }}>{w.meaning}</p>
+                </div>
+                <SaveButton saved onClick={() => onToggle(w.word)} label={false} />
+              </div>
+            ))}
+          </div>
+          <p className="mt-6 text-[11px] leading-relaxed" style={{ color: C.muted }}>
+            Saved words come up more often in Reach — keeping one is also a
+            request to be tested on it.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ─── Words menu ────────────────────────────────────────────────────────────────────
 
-function WordsMenu({ stats, recent, prior, owned, learning, onLearn, onDrill }: {
+function WordsMenu({ stats, recent, prior, owned, learning, savedCount, onLearn, onDrill, onDictionary }: {
   stats: ReturnType<typeof statsFor>;
   recent: ReturnType<typeof statsFor>;
   prior: ReturnType<typeof statsFor>;
   owned: number;
   learning: number;
+  savedCount: number;
   onLearn: () => void;
   onDrill: () => void;
+  onDictionary: () => void;
 }) {
   const delta = recent.medianReach != null && prior.medianReach != null
     ? recent.medianReach - prior.medianReach
@@ -556,6 +669,18 @@ function WordsMenu({ stats, recent, prior, owned, learning, onLearn, onDrill }: 
         <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
           Ten meanings, twelve seconds each. {stats.sessions ? 'Picks up what you keep missing.' : 'About five minutes.'}
         </p>
+      </button>
+
+      <button onClick={onDictionary}
+        className="mb-8 flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left transition-shadow hover:shadow-sm"
+        style={{ borderColor: C.line, background: C.card }}>
+        <span className="flex items-center gap-2">
+          <Bookmark size={14} style={{ color: C.accent }} />
+          <span className="text-[13px] font-medium">My dictionary</span>
+        </span>
+        <span className="text-[11.5px]" style={{ color: C.muted }}>
+          {savedCount ? `${savedCount} saved` : 'nothing yet'}
+        </span>
       </button>
 
       <div className="mb-8 divide-y rounded-xl border opacity-50" style={{ borderColor: C.line }}>
@@ -613,11 +738,12 @@ function Stat({ label, value, note, good }: { label: string; value: string; note
 
 // ─── Drill ───────────────────────────────────────────────────────────────────
 
-function Drill({ item, idx, total, typed, setTyped, revealed, elapsed, inputRef, onSubmit, onSkip, onNext }: {
+function Drill({ item, idx, total, typed, setTyped, revealed, elapsed, inputRef, isSaved, onToggleSave, onSubmit, onSkip, onNext }: {
   item: WordItem; idx: number; total: number;
   typed: string; setTyped: (s: string) => void;
   revealed: Outcome | null; elapsed: number;
   inputRef: React.RefObject<HTMLInputElement | null>;
+  isSaved: boolean; onToggleSave: () => void;
   onSubmit: () => void; onSkip: () => void; onNext: () => void;
 }) {
   const left = Math.max(0, PER_ITEM_MS - elapsed);
@@ -666,12 +792,14 @@ function Drill({ item, idx, total, typed, setTyped, revealed, elapsed, inputRef,
 
       {revealed && (
         <div className="mt-6">
-          <div className={`mb-3 flex items-center gap-2 text-[13px] ${
-            ''
-          }`} style={{ color: revealed === 'hit' ? C.hit : revealed === 'near' ? C.near : C.muted }}>
-            {revealed === 'hit' && <><Check size={15} /> {item.word}</>}
-            {revealed === 'near' && <>Close — the word was <b className="font-semibold">{item.word}</b></>}
-            {revealed === 'blank' && <>The word was <b className="font-semibold text-neutral-900">{item.word}</b></>}
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2 text-[13px]"
+              style={{ color: revealed === 'hit' ? C.hit : revealed === 'near' ? C.near : C.muted }}>
+              {revealed === 'hit' && <><Check size={15} /> {item.word}</>}
+              {revealed === 'near' && <>Close — the word was <b className="font-semibold">{item.word}</b></>}
+              {revealed === 'blank' && <>The word was <b className="font-semibold" style={{ color: C.ink }}>{item.word}</b></>}
+            </span>
+            <SaveButton saved={isSaved} onClick={onToggleSave} />
           </div>
 
           {item.near && (
