@@ -62,10 +62,12 @@ export default function Portfolio() {
         {/* Desktop: identity card left + 2x2 square tray right */}
         <div className="hidden md:flex gap-5 items-stretch w-full max-w-[1400px] mx-auto">
 
-          {/* Identity card — stretches to match tray height */}
-          <div className="flex-1 bg-white rounded-2xl p-10 flex flex-col justify-between border border-slate-200/40">
+          {/* Identity card — fixed share rather than flex-1. At six projects
+              an even split left the tray too narrow for three columns, which
+              forced three rows and stretched this card to ~750px to match. */}
+          <div className="w-[320px] xl:w-[360px] shrink-0 bg-white rounded-2xl p-8 xl:p-10 flex flex-col justify-between border border-slate-200/40">
             <div className="flex justify-between items-start font-mono text-[9px] font-black uppercase tracking-[0.2em] text-slate-400">
-              <div>004+<br />Projects</div>
+              <div>006+<br />Projects</div>
               <div className="text-slate-900">Portfolio</div>
               <div>EN</div>
             </div>
@@ -73,7 +75,7 @@ export default function Portfolio() {
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.9, ease: 'easeOut' }}
-              className="text-[clamp(44px,4.8vw,82px)] font-black text-slate-900 tracking-[-0.05em] leading-[0.85]"
+              className="text-[clamp(40px,3.4vw,62px)] font-black text-slate-900 tracking-[-0.05em] leading-[0.85]"
               style={{ fontFamily: "'BakersLocal', serif" }}
             >
               Tariq<br />Shaikh
@@ -89,9 +91,10 @@ export default function Portfolio() {
             </div>
           </div>
 
-          {/* Project tray — background with 2×2 squares */}
+          {/* Project tray — 3 across once there's room, so six projects are
+              two rows rather than three. */}
           <div className="flex-1 min-w-0 bg-[#E2E2DF] rounded-2xl p-3 border border-slate-300/40">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
 
               {/* PM Prism */}
               <div className="min-h-[240px] 2xl:aspect-square bg-[#07091A] rounded-xl p-5 flex flex-col justify-between transition-all duration-300 hover:border-violet-500/50 hover:shadow-[0_16px_40px_-8px_rgba(139,92,246,0.25)] relative overflow-hidden group border border-white/5">
