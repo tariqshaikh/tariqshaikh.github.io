@@ -20,73 +20,95 @@ interface Palette {
   muted: string;
   line: string;
   accent: string;
-  /** Second accent, gradients only. */
+  /** Second accent — gradients and highlights. */
   accent2?: string;
   hit: string;
   near: string;
   blank: string;
-  /** Does the timer bar warm up as it empties? */
-  urgent?: boolean;
+  /** Timer bar behaviour. `signal` shifts green → amber → red as it empties. */
+  timer?: 'solid' | 'gradient' | 'signal';
+  /** Marks the restrained original, kept for comparison. */
+  baseline?: boolean;
 }
 
+/**
+ * The first set was too safe. The portfolio's own project tiles are dark with
+ * vivid gradients, so Acumen has far more room than I gave it — these push
+ * saturation while keeping the light, uncluttered base that matches the rest
+ * of the site. Ink & Paper is kept as a baseline to judge the others against.
+ */
 const PALETTES: Palette[] = [
   {
-    id: 'ink', name: 'Ink & Paper',
-    note: 'Quiet, bookish, calm under a clock',
+    id: 'electric', name: 'Electric Ink',
+    note: 'The paper base, with the accent turned all the way up',
+    page: '#FBFAF7', card: '#FFFFFF', text: '#14110F', muted: '#78716C',
+    line: '#E7E2DA', accent: '#2B50FF', accent2: '#FF3D81',
+    hit: '#00A86B', near: '#FF8A00', blank: '#A8A29E', timer: 'gradient',
+  },
+  {
+    id: 'riso', name: 'Riso',
+    note: 'Two flat vivid inks on cream, like risograph printing',
+    page: '#FFFDF5', card: '#FFFFFF', text: '#1A1A1A', muted: '#8A8578',
+    line: '#EDE8D8', accent: '#FF4D4D', accent2: '#2B50FF',
+    hit: '#00A86B', near: '#FFB300', blank: '#B5B0A5', timer: 'gradient',
+  },
+  {
+    id: 'stage', name: 'Midnight Stage',
+    note: 'Dark drill card on a light page — the portfolio tiles, as a surface',
+    page: '#F5F5F3', card: '#11131A', text: '#F2F3F7', muted: '#8B8FA3',
+    line: '#262A38', accent: '#7C5CFF', accent2: '#22D3EE',
+    hit: '#34D399', near: '#FBBF24', blank: '#6B7280', timer: 'gradient',
+  },
+  {
+    id: 'signal', name: 'Signal',
+    note: 'The clock carries the colour — green to amber to red as it empties',
+    page: '#FAFAFA', card: '#FFFFFF', text: '#111827', muted: '#6B7280',
+    line: '#E8E8EA', accent: '#10B981', accent2: '#EF4444',
+    hit: '#10B981', near: '#F59E0B', blank: '#9CA3AF', timer: 'signal',
+  },
+  {
+    id: 'ink', name: 'Ink & Paper', baseline: true,
+    note: 'The restrained original — here to judge the others against',
     page: '#FBFAF7', card: '#FFFFFF', text: '#14110F', muted: '#78716C',
     line: '#E7E2DA', accent: '#1E3A5F',
     hit: '#15803D', near: '#B45309', blank: '#A8A29E',
   },
-  {
-    id: 'indigo', name: 'Indigo & Bone',
-    note: 'Modern, confident, matches the portfolio tile',
-    page: '#FAF9F6', card: '#FFFFFF', text: '#1B1B2F', muted: '#6B7280',
-    line: '#E8E6E1', accent: '#4F46E5', accent2: '#A21CAF',
-    hit: '#047857', near: '#B45309', blank: '#9CA3AF',
-  },
-  {
-    id: 'citron', name: 'Graphite & Citron',
-    note: 'Alert, gamelike, slightly clinical',
-    page: '#FAFAFA', card: '#FFFFFF', text: '#18181B', muted: '#71717A',
-    line: '#E8E8EA', accent: '#65A30D',
-    hit: '#65A30D', near: '#CA8A04', blank: '#A1A1AA',
-  },
-  {
-    id: 'ember', name: 'Slate & Ember',
-    note: 'Urgent, focused, visibly timed',
-    page: '#F8FAFC', card: '#FFFFFF', text: '#0F172A', muted: '#64748B',
-    line: '#E2E8F0', accent: '#EA580C',
-    hit: '#0F766E', near: '#C2410C', blank: '#94A3B8', urgent: true,
-  },
 ];
+
+/** green → amber → red, by how much time is left. */
+function signalColour(frac: number): string {
+  if (frac > 0.5) return '#10B981';
+  if (frac > 0.25) return '#F59E0B';
+  return '#EF4444';
+}
 
 /** The live drill screen, mid-item, so the timer and type scale are real. */
 function DrillPreview({ p, frac }: { p: Palette; frac: number }) {
-  const barColour = p.accent2
-    ? undefined
-    : p.urgent && frac < 0.3 ? p.accent : p.urgent ? p.muted : p.accent;
+  const bar =
+    p.timer === 'signal' ? signalColour(frac)
+    : p.timer === 'gradient' && p.accent2 ? `linear-gradient(90deg, ${p.accent}, ${p.accent2})`
+    : p.accent;
+  const clockColour = p.timer === 'signal' ? signalColour(frac) : p.muted;
+
   return (
     <div className="rounded-xl p-5" style={{ background: p.card, border: `1px solid ${p.line}` }}>
       <div className="mb-3 flex items-center justify-between text-[10px] uppercase tracking-wider" style={{ color: p.muted }}>
         <span>3 of 10</span>
-        <span className="tabular-nums" style={{ color: p.urgent && frac < 0.3 ? p.accent : p.muted }}>
+        <span className="tabular-nums font-medium" style={{ color: clockColour }}>
           {(frac * 12).toFixed(1)}s
         </span>
       </div>
 
-      <div className="mb-5 h-[3px] w-full overflow-hidden rounded" style={{ background: p.line }}>
-        <div className="h-full" style={{
-          width: `${frac * 100}%`,
-          background: p.accent2 ? `linear-gradient(90deg, ${p.accent}, ${p.accent2})` : barColour,
-        }} />
+      <div className="mb-5 h-[4px] w-full overflow-hidden rounded-full" style={{ background: p.line }}>
+        <div className="h-full rounded-full" style={{ width: `${frac * 100}%`, background: bar }} />
       </div>
 
       <p className="mb-5 text-[15px] leading-snug" style={{ color: p.text }}>
         to make a bad situation worse by what you do about it
       </p>
 
-      <div className="mb-4 border-b pb-1.5 text-[15px]" style={{ borderColor: p.text, color: p.text }}>
-        exac<span style={{ color: p.muted }}>|</span>
+      <div className="mb-4 border-b pb-1.5 text-[15px]" style={{ borderColor: p.accent, color: p.text }}>
+        exac<span style={{ color: p.accent }}>|</span>
       </div>
 
       <div className="flex flex-wrap gap-1.5">
@@ -139,17 +161,22 @@ export default function AcumenPalettes() {
       </header>
 
       <p className="mx-auto max-w-5xl px-6 pt-6 text-[12px] text-neutral-500">
-        Each is the real drill screen, mid-item, at the real type sizes. The timer is
-        at 60% on the left column and 18% on the right, so you can see what the
-        clock does as it runs down.
+        Each is the real drill screen, mid-item, at real type sizes. The timer sits
+        at 60% in the left column and 18% in the right, so you can see what the clock
+        does as it empties — which is where most of the colour lives.
       </p>
 
       <div className="mx-auto grid max-w-5xl gap-5 px-6 py-6 lg:grid-cols-2">
         {PALETTES.map((p, i) => (
-          <section key={p.id} className="rounded-2xl p-5" style={{ background: p.page, border: '1px solid #E5E5E5' }}>
-            <div className="mb-1 flex items-baseline justify-between">
-              <h2 className="text-[14px] font-semibold" style={{ color: p.text }}>{p.name}</h2>
-              <code className="text-[10px]" style={{ color: p.muted }}>{p.id}</code>
+          <section key={p.id} className={`rounded-2xl p-5 ${p.baseline ? 'opacity-80' : ''}`}
+            style={{ background: p.page, border: '1px solid #E5E5E5' }}>
+            <div className="mb-1 flex items-baseline justify-between gap-3">
+              <h2 className="text-[14px] font-semibold" style={{ color: p.baseline ? '#78716C' : p.text }}>
+                {p.name}
+              </h2>
+              {p.baseline
+                ? <span className="shrink-0 rounded-full border border-neutral-300 px-2 py-0.5 text-[9px] uppercase tracking-wider text-neutral-400">baseline</span>
+                : <code className="text-[10px]" style={{ color: p.muted }}>{p.id}</code>}
             </div>
             <p className="mb-4 text-[11px]" style={{ color: p.muted }}>{p.note}</p>
             <div className="mb-4"><DrillPreview p={p} frac={i % 2 === 0 ? 0.6 : 0.18} /></div>
