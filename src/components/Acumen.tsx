@@ -17,6 +17,30 @@ import { WORDS, type WordItem } from '../data/acumenWords';
  * surfaces over this, not new builds.
  */
 
+
+/**
+ * Electric Ink — warm paper, true ink, cobalt into magenta.
+ *
+ * Exposed as CSS variables on the root rather than hardcoded through the
+ * component, so a future theme is one object to change. The gradient
+ * deliberately avoids green and amber: those already mean reached and close,
+ * and a clock fading into amber reads as a score rather than a countdown.
+ */
+const C = {
+  page:   '#FBFAF7',
+  card:   '#FFFFFF',
+  ink:    '#14110F',
+  muted:  '#78716C',
+  line:   '#E7E2DA',
+  accent: '#2B50FF',   // cobalt
+  accent2:'#D6176B',   // magenta
+  hit:    '#00A86B',
+  near:   '#FF8A00',
+  blank:  '#A8A29E',
+} as const;
+
+const GRADIENT = `linear-gradient(90deg, ${C.accent}, ${C.accent2})`;
+
 // ─── Model ───────────────────────────────────────────────────────────────────
 
 type Outcome = 'hit' | 'near' | 'blank';
@@ -234,8 +258,8 @@ export default function Acumen() {
   const prior = statsFor(store.sessions.slice(-14, -7));
 
   return (
-    <div className="flex h-dvh flex-col bg-white text-neutral-900">
-      <header className="flex shrink-0 items-center justify-between border-b border-neutral-200 px-5 py-3">
+    <div className="flex h-dvh flex-col" style={{ background: C.page, color: C.ink }}>
+      <header className="flex shrink-0 items-center justify-between border-b px-5 py-3" style={{ borderColor: C.line, background: C.card }}>
         <div className="flex items-baseline gap-2.5">
           <h1 className="text-[15px] font-semibold tracking-tight">Acumen</h1>
           <span className="text-[11px] text-neutral-400">Reach</span>
@@ -291,7 +315,8 @@ function Home({ stats, recent, prior, owned, onStart }: {
       </p>
 
       <button onClick={onStart}
-        className="mb-10 flex w-full items-center justify-center gap-2 rounded-full bg-neutral-900 py-3 text-[13px] text-white transition-colors hover:bg-neutral-800">
+        className="mb-10 flex w-full items-center justify-center gap-2 rounded-full py-3 text-[13px] text-white transition-opacity hover:opacity-90"
+        style={{ background: GRADIENT }}>
         {stats.sessions ? 'Start today’s set' : 'Start your first set'} <ArrowRight size={15} />
       </button>
 
@@ -327,8 +352,9 @@ function Home({ stats, recent, prior, owned, onStart }: {
 
 function Stat({ label, value, note, good }: { label: string; value: string; note: string; good?: boolean }) {
   return (
-    <div className="rounded-xl border border-neutral-200 p-3">
-      <div className={`text-[20px] leading-none ${good === true ? 'text-emerald-700' : good === false ? 'text-amber-700' : ''}`}>
+    <div className="rounded-xl border p-3" style={{ borderColor: C.line, background: C.card }}>
+      <div className="text-[20px] leading-none"
+        style={{ color: good === true ? C.hit : good === false ? C.near : C.ink }}>
         {value}
       </div>
       <div className="mt-1.5 text-[10px] uppercase tracking-wider text-neutral-500">{label}</div>
@@ -360,9 +386,9 @@ function Drill({ item, idx, total, typed, setTyped, revealed, elapsed, inputRef,
 
       {/* A bar rather than a countdown number: pressure you feel without a
           digit to stare at instead of thinking. */}
-      <div className="mb-8 h-0.5 w-full overflow-hidden rounded bg-neutral-100">
-        <div className="h-full bg-neutral-900 transition-[width] duration-100 ease-linear"
-          style={{ width: revealed ? '0%' : `${frac * 100}%` }} />
+      <div className="mb-8 h-[4px] w-full overflow-hidden rounded-full" style={{ background: C.line }}>
+        <div className="h-full rounded-full transition-[width] duration-100 ease-linear"
+          style={{ width: revealed ? '0%' : `${frac * 100}%`, background: GRADIENT }} />
       </div>
 
       <p className="mb-8 text-[19px] leading-snug">{item.meaning}</p>
@@ -372,13 +398,15 @@ function Drill({ item, idx, total, typed, setTyped, revealed, elapsed, inputRef,
         onChange={e => setTyped(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter') (revealed ? onNext() : onSubmit()); }}
         placeholder="the word…"
-        className="w-full border-b border-neutral-300 pb-2 text-[18px] outline-none transition-colors placeholder:text-neutral-300 focus:border-neutral-900 disabled:text-neutral-400"
+        className="w-full border-b pb-2 text-[18px] outline-none transition-colors placeholder:text-neutral-300 focus:border-[var(--acu-accent)] disabled:opacity-60"
+        style={{ borderColor: C.line, color: C.ink, ["--acu-accent" as string]: C.accent }}
       />
 
       {!revealed && (
         <div className="mt-6 flex items-center gap-3">
           <button onClick={onSubmit} disabled={!typed.trim()}
-            className="rounded-full bg-neutral-900 px-5 py-2 text-[12px] text-white disabled:bg-neutral-100 disabled:text-neutral-400">
+            className="rounded-full px-5 py-2 text-[12px] text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+            style={{ background: typed.trim() ? GRADIENT : C.blank }}>
             Answer
           </button>
           <button onClick={onSkip}
@@ -391,8 +419,8 @@ function Drill({ item, idx, total, typed, setTyped, revealed, elapsed, inputRef,
       {revealed && (
         <div className="mt-6">
           <div className={`mb-3 flex items-center gap-2 text-[13px] ${
-            revealed === 'hit' ? 'text-emerald-700' : revealed === 'near' ? 'text-amber-700' : 'text-neutral-500'
-          }`}>
+            ''
+          }`} style={{ color: revealed === 'hit' ? C.hit : revealed === 'near' ? C.near : C.muted }}>
             {revealed === 'hit' && <><Check size={15} /> {item.word}</>}
             {revealed === 'near' && <>Close — the word was <b className="font-semibold">{item.word}</b></>}
             {revealed === 'blank' && <>The word was <b className="font-semibold text-neutral-900">{item.word}</b></>}
@@ -405,7 +433,8 @@ function Drill({ item, idx, total, typed, setTyped, revealed, elapsed, inputRef,
           )}
 
           <button onClick={onNext}
-            className="flex items-center gap-2 rounded-full bg-neutral-900 px-5 py-2 text-[12px] text-white">
+            className="flex items-center gap-2 rounded-full px-5 py-2 text-[12px] text-white"
+            style={{ background: GRADIENT }}>
             {idx + 1 >= total ? 'Finish' : 'Next'} <ArrowRight size={14} />
           </button>
         </div>
@@ -438,7 +467,7 @@ function Done({ attempts, items, onAgain, onHome }: {
       {blanks > 0 && (
         <>
           <p className="mb-2 text-[10px] uppercase tracking-wider text-neutral-400">Worth another look</p>
-          <div className="mb-8 divide-y divide-neutral-100 rounded-xl border border-neutral-200">
+          <div className="mb-8 divide-y rounded-xl border" style={{ borderColor: C.line, background: C.card }}>
             {attempts.filter(a => a.outcome === 'blank').map((a, i) => (
               <div key={i} className="px-4 py-2.5">
                 <div className="text-[13px] font-medium">{a.word}</div>
@@ -451,11 +480,13 @@ function Done({ attempts, items, onAgain, onHome }: {
 
       <div className="flex gap-2">
         <button onClick={onAgain}
-          className="flex-1 rounded-full bg-neutral-900 py-2.5 text-[12px] text-white hover:bg-neutral-800">
+          className="flex-1 rounded-full py-2.5 text-[12px] text-white transition-opacity hover:opacity-90"
+          style={{ background: GRADIENT }}>
           Another set
         </button>
         <button onClick={onHome}
-          className="rounded-full border border-neutral-200 px-5 text-[12px] text-neutral-600 hover:border-neutral-900 hover:text-neutral-900">
+          className="rounded-full border px-5 text-[12px] transition-colors hover:opacity-80"
+          style={{ borderColor: C.line, color: C.muted }}>
           Done
         </button>
       </div>
