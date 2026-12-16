@@ -55,7 +55,11 @@ interface Attempt {
 
 interface Session { at: number; attempts: Attempt[] }
 
-interface Store { sessions: Session[] }
+/** What you've told Learn about a word. Feeds the drill's weighting, so the
+ *  two modes are one system rather than two unrelated screens. */
+type Mark = 'known' | 'learning';
+
+interface Store { sessions: Session[]; marks: Record<string, Mark> }
 
 const KEY = 'acumen_v1';
 const SESSION_LEN = 10;
@@ -68,10 +72,10 @@ function loadStore(): Store {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const p = JSON.parse(raw);
-      if (Array.isArray(p?.sessions)) return { sessions: p.sessions };
+      if (Array.isArray(p?.sessions)) return { sessions: p.sessions, marks: p.marks ?? {} };
     }
   } catch { /* fall through */ }
-  return { sessions: [] };
+  return { sessions: [], marks: {} };
 }
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/[^a-z]/g, '');
@@ -134,7 +138,7 @@ function ownedWords(sessions: Session[]): Set<string> {
  * from words already owned, so a session stays useful rather than becoming a
  * victory lap over things you know.
  */
-function pickItems(sessions: Session[], n = SESSION_LEN): WordItem[] {
+function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, n = SESSION_LEN): WordItem[] {
   const owned = ownedWords(sessions);
   const missed = new Map<string, number>();
   for (const s of sessions) {
@@ -144,7 +148,13 @@ function pickItems(sessions: Session[], n = SESSION_LEN): WordItem[] {
   }
   const scored = WORDS.map(w => ({
     w,
-    score: (missed.get(w.word) ?? 0) * 3 + (owned.has(w.word) ? -4 : 0) + Math.random() * 2,
+    score: (missed.get(w.word) ?? 0) * 3
+      + (owned.has(w.word) ? -4 : 0)
+      // Anything you flagged in Learn comes up sooner; anything you waved off
+      // comes up later. Without this, Learn would be a separate screen that
+      // changed nothing.
+      + (marks[w.word] === 'learning' ? 5 : marks[w.word] === 'known' ? -2 : 0)
+      + Math.random() * 2,
   }));
   scored.sort((a, b) => b.score - a.score);
 
@@ -186,11 +196,11 @@ function pickItems(sessions: Session[], n = SESSION_LEN): WordItem[] {
 
 // ─── Screens ─────────────────────────────────────────────────────────────────
 
-type View = 'home' | 'drill' | 'done';
+type View = 'tracks' | 'words' | 'numbers' | 'learn' | 'drill' | 'done';
 
 export default function Acumen() {
   const [store, setStore] = useState<Store>(loadStore);
-  const [view, setView] = useState<View>('home');
+  const [view, setView] = useState<View>('tracks');
   const [items, setItems] = useState<WordItem[]>([]);
   const [idx, setIdx] = useState(0);
   const [typed, setTyped] = useState('');
@@ -238,7 +248,7 @@ export default function Acumen() {
     setTyped('');
     setRevealed(null);
     if (idx + 1 >= items.length) {
-      setStore(s => ({ sessions: [...s.sessions, { at: Date.now(), attempts }] }));
+      setStore(s => ({ ...s, sessions: [...s.sessions, { at: Date.now(), attempts }] }));
       setView('done');
     } else {
       setIdx(i => i + 1);
@@ -247,7 +257,7 @@ export default function Acumen() {
   };
 
   const start = () => {
-    setItems(pickItems(store.sessions));
+    setItems(pickItems(store.sessions, store.marks));
     setIdx(0); setTyped(''); setAttempts([]); setRevealed(null);
     setView('drill');
     setTimeout(() => inputRef.current?.focus(), 60);
@@ -261,17 +271,39 @@ export default function Acumen() {
     <div className="flex h-dvh flex-col" style={{ background: C.page, color: C.ink }}>
       <header className="flex shrink-0 items-center justify-between border-b px-5 py-3" style={{ borderColor: C.line, background: C.card }}>
         <div className="flex items-baseline gap-2.5">
-          <h1 className="text-[15px] font-semibold tracking-tight">Acumen</h1>
-          <span className="text-[11px] text-neutral-400">Reach</span>
+          {/* The crumb doubles as the way back, so there's no separate nav. */}
+          <button onClick={() => setView('tracks')} className="text-[15px] font-semibold tracking-tight">Acumen</button>
+          {view !== 'tracks' && (
+            <button onClick={() => setView('words')} className="text-[11px]" style={{ color: C.muted }}>
+              {view === 'numbers' ? 'Numbers' : view === 'learn' ? 'Words · Learn' : 'Words · Reach'}
+            </button>
+          )}
         </div>
-        <Link to="/" className="flex items-center gap-1 text-[11px] uppercase tracking-wider text-neutral-400 hover:text-neutral-900">
+        <Link to="/" className="flex items-center gap-1 text-[11px] uppercase tracking-wider hover:opacity-70" style={{ color: C.muted }}>
           <ChevronLeft size={13} /> Portfolio
         </Link>
       </header>
 
       <main className="min-h-0 flex-1 overflow-y-auto">
-        {view === 'home' && (
-          <Home stats={all} recent={recent} prior={prior} owned={owned.size} onStart={start} />
+        {view === 'tracks' && <Tracks onPick={t => setView(t)} />}
+
+        {view === 'numbers' && <Numbers onBack={() => setView('tracks')} />}
+
+        {view === 'words' && (
+          <WordsMenu
+            stats={all} recent={recent} prior={prior} owned={owned.size}
+            learning={Object.values(store.marks).filter(m => m === 'learning').length}
+            onLearn={() => setView('learn')} onDrill={start}
+          />
+        )}
+
+        {view === 'learn' && (
+          <Learn
+            marks={store.marks}
+            owned={owned}
+            onMark={(word, mark) => setStore(s2 => ({ ...s2, marks: { ...s2.marks, [word]: mark } }))}
+            onDone={() => setView('words')}
+          />
         )}
 
         {view === 'drill' && item && (
@@ -285,21 +317,205 @@ export default function Acumen() {
         )}
 
         {view === 'done' && (
-          <Done attempts={attempts} items={items} onAgain={start} onHome={() => setView('home')} />
+          <Done attempts={attempts} items={items} onAgain={start} onHome={() => setView('words')} />
         )}
       </main>
     </div>
   );
 }
 
-// ─── Home ────────────────────────────────────────────────────────────────────
+// ─── Track picker ────────────────────────────────────────────────────────────
 
-function Home({ stats, recent, prior, owned, onStart }: {
+/**
+ * The first question is which thing you're sharpening, not which game you
+ * want. Words and Numbers are different skills that happen to share an
+ * engine, and mixing them in one list would make the app feel like a pile of
+ * mini-games rather than two tracks.
+ */
+function Tracks({ onPick }: { onPick: (t: 'words' | 'numbers') => void }) {
+  return (
+    <div className="mx-auto max-w-lg px-6 py-12">
+      <h2 className="mb-1 text-[22px] font-semibold tracking-tight">What are you sharpening?</h2>
+      <p className="mb-8 text-[12.5px]" style={{ color: C.muted }}>
+        Both fail the same way — you need an answer in four seconds and it isn't there.
+      </p>
+
+      <button onClick={() => onPick('words')}
+        className="mb-3 w-full rounded-2xl border p-5 text-left transition-shadow hover:shadow-sm"
+        style={{ borderColor: C.line, background: C.card }}>
+        <div className="mb-1 flex items-baseline justify-between">
+          <span className="text-[17px] font-semibold">Words</span>
+          <span className="h-1.5 w-12 rounded-full" style={{ background: GRADIENT }} />
+        </div>
+        <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
+          Finding the precise word while someone waits. Learn new ones, then
+          drill reaching for them.
+        </p>
+      </button>
+
+      <button onClick={() => onPick('numbers')}
+        className="w-full rounded-2xl border p-5 text-left transition-shadow hover:shadow-sm"
+        style={{ borderColor: C.line, background: C.card }}>
+        <div className="mb-1 flex items-baseline justify-between">
+          <span className="text-[17px] font-semibold">Numbers</span>
+          <span className="rounded-full border px-2 py-0.5 text-[9.5px] uppercase tracking-wider"
+            style={{ borderColor: C.line, color: C.muted }}>not built yet</span>
+        </div>
+        <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
+          Mental arithmetic, orders of magnitude, probability. The same failure
+          in a market-sizing question.
+        </p>
+      </button>
+    </div>
+  );
+}
+
+function Numbers({ onBack }: { onBack: () => void }) {
+  return (
+    <div className="mx-auto max-w-lg px-6 py-12">
+      <h2 className="mb-1 text-[22px] font-semibold tracking-tight">Numbers</h2>
+      <p className="mb-6 text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
+        Planned, not built. Four drills, sharing the engine Words already uses —
+        the clock, the scoring and the progress all work the same way, so this
+        is a new word pool rather than a new product.
+      </p>
+      <div className="mb-8 divide-y rounded-xl border" style={{ borderColor: C.line, background: C.card }}>
+        {[
+          ['Sum', 'Fast arithmetic, no paper'],
+          ['Round', 'Orders of magnitude, approximation'],
+          ['Odds', 'Probability intuition'],
+          ['Scale', 'Fermi estimation and market sizing'],
+        ].map(([name, note]) => (
+          <div key={name} className="flex items-baseline gap-3 px-4 py-2.5">
+            <span className="w-14 shrink-0 text-[13px] font-medium">{name}</span>
+            <span className="text-[12px]" style={{ color: C.muted }}>{note}</span>
+          </div>
+        ))}
+      </div>
+      <p className="mb-6 text-[11.5px] leading-relaxed" style={{ color: C.muted }}>
+        Deliberately parked until Words has four weeks of data. Two half-trained
+        skills are worse than one that works, and the point of Milestone 4 is to
+        find out whether the method does anything before doubling it.
+      </p>
+      <button onClick={onBack} className="text-[12px] hover:opacity-70" style={{ color: C.accent }}>
+        ← Back
+      </button>
+    </div>
+  );
+}
+
+// ─── Learn ───────────────────────────────────────────────────────────────────
+
+/**
+ * No clock, no scoring, nothing to fail.
+ *
+ * The drill trains retrieval, which only works on words you already hold. For
+ * a word you've genuinely never met, a timed test isn't practice — it's just
+ * being told you don't know something. Learn is the other half: meet the word,
+ * see what it's near and how it differs, and say whether you want it drilled.
+ *
+ * What you mark here feeds the drill's weighting directly, which is what stops
+ * this being a glossary bolted onto the side.
+ */
+function Learn({ marks, owned, onMark, onDone }: {
+  marks: Record<string, Mark>;
+  owned: Set<string>;
+  onMark: (word: string, mark: Mark) => void;
+  onDone: () => void;
+}) {
+  // Unseen first, then anything flagged for learning. Words already owned sit
+  // at the back — you can still reach them, they just aren't the point.
+  const queue = useMemo(() => {
+    const rank = (w: WordItem) =>
+      marks[w.word] === 'learning' ? 1
+      : owned.has(w.word) ? 3
+      : marks[w.word] === 'known' ? 2
+      : 0;
+    return [...WORDS].sort((a, b) => rank(a) - rank(b));
+  }, [marks, owned]);
+
+  const [i, setI] = useState(0);
+  const w = queue[i];
+  const mark = marks[w.word];
+
+  const go = (d: number) => setI(x => Math.min(queue.length - 1, Math.max(0, x + d)));
+  const decide = (m: Mark) => { onMark(w.word, m); if (i < queue.length - 1) go(1); };
+
+  return (
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <div className="mb-6 flex items-center justify-between text-[11px]" style={{ color: C.muted }}>
+        <span>{i + 1} of {queue.length}</span>
+        <span className="uppercase tracking-wider">No clock</span>
+      </div>
+
+      <div className="mb-5 rounded-2xl border p-6" style={{ borderColor: C.line, background: C.card }}>
+        <div className="mb-3 flex items-baseline gap-2.5">
+          <h2 className="text-[26px] font-semibold tracking-tight">{w.word}</h2>
+          <span className="rounded-full border px-2 py-0.5 text-[9.5px] uppercase tracking-wider"
+            style={{
+              borderColor: w.register === 'stretch' ? `${C.accent2}55` : C.line,
+              color: w.register === 'stretch' ? C.accent2 : C.muted,
+            }}>
+            {w.register === 'stretch' ? 'a reach' : 'everyday'}
+          </span>
+        </div>
+
+        <p className="mb-5 text-[15px] leading-snug">{w.meaning}</p>
+
+        {w.near && (
+          <>
+            <p className="mb-1.5 text-[10px] uppercase tracking-wider" style={{ color: C.muted }}>
+              Close, but not the same
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {w.near.map(n => (
+                <span key={n} className="rounded-full border px-2.5 py-1 text-[12px]"
+                  style={{ borderColor: C.line, color: C.muted }}>{n}</span>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="mb-8 flex gap-2">
+        <button onClick={() => decide('learning')}
+          className="flex-1 rounded-full py-2.5 text-[12px] text-white transition-opacity hover:opacity-90"
+          style={{ background: mark === 'learning' ? GRADIENT : C.ink }}>
+          {mark === 'learning' ? 'Drilling this ✓' : 'Drill me on this'}
+        </button>
+        <button onClick={() => decide('known')}
+          className="flex-1 rounded-full border py-2.5 text-[12px] transition-colors hover:opacity-80"
+          style={{
+            borderColor: mark === 'known' ? C.hit : C.line,
+            color: mark === 'known' ? C.hit : C.muted,
+          }}>
+          {mark === 'known' ? 'Already know it ✓' : 'I know this one'}
+        </button>
+      </div>
+
+      <div className="flex items-center justify-between">
+        <button onClick={() => go(-1)} disabled={i === 0}
+          className="text-[12px] disabled:opacity-30" style={{ color: C.muted }}>← Previous</button>
+        <button onClick={onDone} className="text-[12px] hover:opacity-70" style={{ color: C.accent }}>
+          Done for now
+        </button>
+        <button onClick={() => go(1)} disabled={i >= queue.length - 1}
+          className="text-[12px] disabled:opacity-30" style={{ color: C.muted }}>Next →</button>
+      </div>
+    </div>
+  );
+}
+
+// ─── Words menu ────────────────────────────────────────────────────────────────────
+
+function WordsMenu({ stats, recent, prior, owned, learning, onLearn, onDrill }: {
   stats: ReturnType<typeof statsFor>;
   recent: ReturnType<typeof statsFor>;
   prior: ReturnType<typeof statsFor>;
   owned: number;
-  onStart: () => void;
+  learning: number;
+  onLearn: () => void;
+  onDrill: () => void;
 }) {
   const delta = recent.medianReach != null && prior.medianReach != null
     ? recent.medianReach - prior.medianReach
@@ -307,21 +523,53 @@ function Home({ stats, recent, prior, owned, onStart }: {
 
   return (
     <div className="mx-auto max-w-lg px-6 py-10">
-      <p className="mb-1 text-[13px] text-neutral-500">
-        You have the meaning. Find the word, before the clock does.
-      </p>
-      <p className="mb-8 text-[12px] text-neutral-400">
-        Ten words. About five minutes. {SESSION_LEN * PER_ITEM_MS / 60000 | 0} minutes at worst.
+      <h2 className="mb-1 text-[20px] font-semibold tracking-tight">Words</h2>
+      <p className="mb-7 text-[12.5px]" style={{ color: C.muted }}>
+        Meet them first, then practise reaching for them under a clock.
       </p>
 
-      <button onClick={onStart}
-        className="mb-10 flex w-full items-center justify-center gap-2 rounded-full py-3 text-[13px] text-white transition-opacity hover:opacity-90"
-        style={{ background: GRADIENT }}>
-        {stats.sessions ? 'Start today’s set' : 'Start your first set'} <ArrowRight size={15} />
+      {/* Learn leads. Drilling a word you've never met isn't practice, it's
+          just being told you don't know it — so the low-pressure half gets
+          equal billing rather than being buried as a reference screen. */}
+      <button onClick={onLearn}
+        className="mb-3 w-full rounded-2xl border p-5 text-left transition-shadow hover:shadow-sm"
+        style={{ borderColor: C.line, background: C.card }}>
+        <div className="mb-1 flex items-baseline justify-between">
+          <span className="text-[16px] font-semibold">Learn</span>
+          <span className="text-[10.5px] uppercase tracking-wider" style={{ color: C.muted }}>No clock</span>
+        </div>
+        <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
+          Meet new words and what they're near. Flag any you want drilled.
+          {learning > 0 && <span style={{ color: C.accent }}> {learning} flagged.</span>}
+        </p>
       </button>
 
+      <button onClick={onDrill}
+        className="mb-8 w-full rounded-2xl border p-5 text-left transition-shadow hover:shadow-sm"
+        style={{ borderColor: C.line, background: C.card }}>
+        <div className="mb-1 flex items-baseline justify-between">
+          <span className="text-[16px] font-semibold">Reach</span>
+          <span className="flex items-center gap-1.5 text-[10.5px] uppercase tracking-wider" style={{ color: C.muted }}>
+            Timed <span className="h-1.5 w-8 rounded-full" style={{ background: GRADIENT }} />
+          </span>
+        </div>
+        <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
+          Ten meanings, twelve seconds each. {stats.sessions ? 'Picks up what you keep missing.' : 'About five minutes.'}
+        </p>
+      </button>
+
+      <div className="mb-8 divide-y rounded-xl border opacity-50" style={{ borderColor: C.line }}>
+        {[['Hone', 'Swap a flat word for a sharper one'], ['Parse', 'Land a rambling thought in twelve words'], ['Take', 'Speak for 45 seconds, count your fillers']].map(([n2, d]) => (
+          <div key={n2} className="flex items-baseline gap-3 px-4 py-2">
+            <span className="w-12 shrink-0 text-[12.5px] font-medium">{n2}</span>
+            <span className="flex-1 text-[11.5px]" style={{ color: C.muted }}>{d}</span>
+            <span className="text-[9.5px] uppercase tracking-wider" style={{ color: C.muted }}>soon</span>
+          </div>
+        ))}
+      </div>
+
       {stats.sessions === 0 ? (
-        <p className="text-center text-[12px] text-neutral-400">
+        <p className="text-center text-[12px]" style={{ color: C.muted }}>
           No history yet. The number that matters is how long you take to reach a
           word — it only means something after a week or two.
         </p>
@@ -342,7 +590,7 @@ function Home({ stats, recent, prior, owned, onStart }: {
         </div>
       )}
 
-      <p className="mt-10 text-[11px] leading-relaxed text-neutral-400">
+      <p className="mt-10 text-[11px] leading-relaxed" style={{ color: C.muted }}>
         Showing up matters more than the score. A set you half-remember still
         counts; a set you skip doesn’t cost you anything but the rep.
       </p>
