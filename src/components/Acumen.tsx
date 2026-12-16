@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronLeft, ArrowRight, Check, SkipForward, Bookmark, BookmarkCheck } from 'lucide-react';
-import { WORDS, type WordItem } from '../data/acumenWords';
+import { WORDS, type WordItem, type Tier } from '../data/acumenWords';
 
 /**
  * Acumen — Reach.
@@ -66,6 +66,9 @@ interface Store {
    *  getting it right on three separate days — this is the list you build
    *  on purpose, and the two deliberately disagree. */
   saved: string[];
+  /** Which difficulty bands Reach draws from. Persisted, because it is a
+   *  standing preference rather than a per-session choice. */
+  tiers: Tier[];
 }
 
 const KEY = 'acumen_v1';
@@ -79,10 +82,12 @@ function loadStore(): Store {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const p = JSON.parse(raw);
-      if (Array.isArray(p?.sessions)) return { sessions: p.sessions, marks: p.marks ?? {}, saved: p.saved ?? [] };
+      if (Array.isArray(p?.sessions)) return { sessions: p.sessions, marks: p.marks ?? {}, saved: p.saved ?? [], tiers: p.tiers?.length ? p.tiers : [2, 3] };
     }
   } catch { /* fall through */ }
-  return { sessions: [], marks: {}, saved: [] };
+  // Default to Working and Sharp. Tier 1 exists for warming up, not as the
+  // normal diet — the first pool was entirely tier 1 and too easy to be useful.
+  return { sessions: [], marks: {}, saved: [], tiers: [2, 3] };
 }
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/[^a-z]/g, '');
@@ -145,7 +150,13 @@ function ownedWords(sessions: Session[]): Set<string> {
  * from words already owned, so a session stays useful rather than becoming a
  * victory lap over things you know.
  */
-function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, saved: string[] = [], n = SESSION_LEN): WordItem[] {
+const TIERS: { tier: Tier; name: string; note: string }[] = [
+  { tier: 1, name: 'Everyday', note: 'Words you already own. The gap is reaching, not knowing.' },
+  { tier: 2, name: 'Working',  note: 'Precise professional vocabulary. A slight reach.' },
+  { tier: 3, name: 'Sharp',    note: 'A genuine stretch, still sayable in a review.' },
+];
+
+function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, saved: string[] = [], tiers: Tier[] = [1,2,3], n = SESSION_LEN): WordItem[] {
   const owned = ownedWords(sessions);
   const missed = new Map<string, number>();
   for (const s of sessions) {
@@ -153,7 +164,8 @@ function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, saved:
       if (a.outcome !== 'hit') missed.set(a.word, (missed.get(a.word) ?? 0) + 1);
     }
   }
-  const scored = WORDS.map(w => ({
+  const pool = WORDS.filter(w => tiers.includes(w.tier));
+  const scored = pool.map(w => ({
     w,
     score: (missed.get(w.word) ?? 0) * 3
       + (owned.has(w.word) ? -4 : 0)
@@ -181,7 +193,7 @@ function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, saved:
     if (!adjacent.has(a)) adjacent.set(a, new Set());
     adjacent.get(a)!.add(b);
   };
-  for (const w of WORDS) {
+  for (const w of pool) {
     for (const nr of w.near ?? []) {
       link(w.word.toLowerCase(), nr.toLowerCase());
       link(nr.toLowerCase(), w.word.toLowerCase());
@@ -204,7 +216,7 @@ function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, saved:
 
 // ─── Screens ─────────────────────────────────────────────────────────────────
 
-type View = 'tracks' | 'words' | 'numbers' | 'learn' | 'drill' | 'done' | 'dictionary';
+type View = 'tracks' | 'words' | 'numbers' | 'learn' | 'drill' | 'hone' | 'done' | 'dictionary';
 
 export default function Acumen() {
   const [store, setStore] = useState<Store>(loadStore);
@@ -214,6 +226,7 @@ export default function Acumen() {
   const [typed, setTyped] = useState('');
   const [attempts, setAttempts] = useState<Attempt[]>([]);
   const [revealed, setRevealed] = useState<Outcome | null>(null);
+  const [honeChoice, setHoneChoice] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const startedAt = useRef(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -271,8 +284,33 @@ export default function Acumen() {
     }));
   }, []);
 
+  const startHone = () => {
+    const withOptions = pickItems(store.sessions, store.marks, store.saved, store.tiers, 40)
+      .filter(w => (w.near?.length ?? 0) >= 2);
+    setItems(withOptions.slice(0, SESSION_LEN));
+    setIdx(0); setHoneChoice(null); setAttempts([]);
+    setView('hone');
+  };
+
+  const honeNext = () => {
+    // Scored like a drill so both games feed one history: an exact pick
+    // is a hit, a near-synonym is a near. No reach time — this is a
+    // choice, and timing a choice measures reading speed.
+    const w = items[idx];
+    const outcome: Outcome = honeChoice === w.word ? 'hit' : 'near';
+    const next = [...attempts, { word: w.word, outcome, reachMs: null, at: Date.now() }];
+    setAttempts(next);
+    setHoneChoice(null);
+    if (idx + 1 >= items.length) {
+      setStore(s2 => ({ ...s2, sessions: [...s2.sessions, { at: Date.now(), attempts: next }] }));
+      setView('done');
+    } else {
+      setIdx(i => i + 1);
+    }
+  };
+
   const start = () => {
-    setItems(pickItems(store.sessions, store.marks, store.saved));
+    setItems(pickItems(store.sessions, store.marks, store.saved, store.tiers));
     setIdx(0); setTyped(''); setAttempts([]); setRevealed(null);
     setView('drill');
     setTimeout(() => inputRef.current?.focus(), 60);
@@ -308,7 +346,7 @@ export default function Acumen() {
           <WordsMenu
             stats={all} recent={recent} prior={prior} owned={owned.size}
             savedCount={store.saved.length}
-            onLearn={() => setView('learn')} onDrill={start}
+            onLearn={() => setView('learn')} onDrill={start} onHone={startHone}
             onDictionary={() => setView('dictionary')}
           />
         )}
@@ -324,6 +362,14 @@ export default function Acumen() {
             saved={store.saved}
             onToggleSave={toggleSave}
             onMark={(word, mark) => setStore(s2 => ({ ...s2, marks: { ...s2.marks, [word]: mark } }))}
+            onDone={() => setView('words')}
+          />
+        )}
+
+        {view === 'hone' && item && (
+          <Hone
+            items={items} idx={idx} chosen={honeChoice}
+            onChoose={setHoneChoice} onNext={honeNext}
             onDone={() => setView('words')}
           />
         )}
@@ -671,9 +717,108 @@ function Dictionary({ saved, owned, onToggle, onBack }: {
   );
 }
 
+// ─── Hone ────────────────────────────────────────────────────────────────────
+
+/**
+ * Reach trains production: hold a meaning, produce the word. Hone trains the
+ * other half — discrimination. You're shown a meaning and five candidates
+ * that are all nearly right, and you pick the exact one.
+ *
+ * This is the failure the owner actually described: *"I didn't want to say
+ * strongly, but I didn't know the right better word."* He had candidates. He
+ * couldn't tell which was precise. Producing a word and choosing between
+ * near-synonyms are different skills, and only one of them is Reach.
+ *
+ * Uses the existing `near` data, so it needed no new content — those words
+ * were already chosen as plausible-but-wrong, which is exactly what a
+ * distractor has to be. Distractors that are obviously wrong teach nothing.
+ */
+function Hone({ items, idx, chosen, onChoose, onNext, onDone }: {
+  items: WordItem[];
+  idx: number;
+  chosen: string | null;
+  onChoose: (c: string) => void;
+  onNext: () => void;
+  onDone: () => void;
+}) {
+  const w = items[idx];
+
+  // Shuffled once per item, seeded off the word so re-renders don't reorder
+  // the options underneath a cursor that's already moving.
+  const options = useMemo(() => {
+    const opts = [w.word, ...(w.near ?? [])].slice(0, 5);
+    return opts
+      .map(o => ({ o, k: (o.charCodeAt(0) * 31 + o.length * 17 + w.word.length) % 97 }))
+      .sort((a, b) => a.k - b.k)
+      .map(x => x.o);
+  }, [w]);
+
+  const right = chosen === w.word;
+
+  return (
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <div className="mb-6 flex items-center justify-between text-[11px]" style={{ color: C.muted }}>
+        <span>{idx + 1} of {items.length}</span>
+        <span className="uppercase tracking-wider">Which one is exact?</span>
+      </div>
+
+      <p className="mb-7 text-[19px] leading-snug">{w.meaning}</p>
+
+      <div className="mb-6 space-y-2">
+        {options.map(o => {
+          const isAnswer = o === w.word;
+          const picked = chosen === o;
+          // Before answering: neutral. After: the answer is always marked,
+          // and a wrong pick is marked too — seeing both together is the
+          // lesson, rather than just being told you were wrong.
+          const state = !chosen ? 'idle' : isAnswer ? 'answer' : picked ? 'wrong' : 'dim';
+          return (
+            <button key={o} onClick={() => !chosen && onChoose(o)} disabled={!!chosen}
+              className="flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left text-[14px] transition-all disabled:cursor-default"
+              style={{
+                borderColor: state === 'answer' ? C.hit : state === 'wrong' ? C.near : C.line,
+                background: state === 'answer' ? `${C.hit}0D` : state === 'wrong' ? `${C.near}0D` : C.card,
+                color: state === 'dim' ? C.blank : C.ink,
+                opacity: state === 'dim' ? 0.55 : 1,
+              }}>
+              {o}
+              {state === 'answer' && <Check size={15} style={{ color: C.hit }} />}
+              {state === 'wrong' && <span className="text-[11px]" style={{ color: C.near }}>close</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      {chosen && (
+        <div className="mb-6">
+          <p className="mb-3 text-[13px]" style={{ color: right ? C.hit : C.near }}>
+            {right
+              ? 'Exact.'
+              : <>Not quite — <b className="font-semibold" style={{ color: C.ink }}>{w.word}</b> is the precise one.</>}
+          </p>
+          <WordDetail w={w} compact />
+        </div>
+      )}
+
+      <div className="flex items-center justify-between">
+        <button onClick={onDone} className="text-[12px] hover:opacity-70" style={{ color: C.muted }}>
+          Stop here
+        </button>
+        {chosen && (
+          <button onClick={onNext}
+            className="flex items-center gap-2 rounded-full px-5 py-2 text-[12px] text-white"
+            style={{ background: GRADIENT }}>
+            {idx + 1 >= items.length ? 'Finish' : 'Next'} <ArrowRight size={14} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ─── Words menu ────────────────────────────────────────────────────────────────────
 
-function WordsMenu({ stats, recent, prior, owned, savedCount, onLearn, onDrill, onDictionary }: {
+function WordsMenu({ stats, recent, prior, owned, savedCount, onLearn, onDrill, onHone, onDictionary }: {
   stats: ReturnType<typeof statsFor>;
   recent: ReturnType<typeof statsFor>;
   prior: ReturnType<typeof statsFor>;
@@ -681,6 +826,7 @@ function WordsMenu({ stats, recent, prior, owned, savedCount, onLearn, onDrill, 
   savedCount: number;
   onLearn: () => void;
   onDrill: () => void;
+  onHone: () => void;
   onDictionary: () => void;
 }) {
   const delta = recent.medianReach != null && prior.medianReach != null
@@ -735,8 +881,20 @@ function WordsMenu({ stats, recent, prior, owned, savedCount, onLearn, onDrill, 
         </span>
       </button>
 
+      <button onClick={onHone}
+        className="mb-3 w-full rounded-2xl border p-5 text-left transition-shadow hover:shadow-sm"
+        style={{ borderColor: C.line, background: C.card }}>
+        <div className="mb-1 flex items-baseline justify-between">
+          <span className="text-[16px] font-semibold">Hone</span>
+          <span className="text-[10.5px] uppercase tracking-wider" style={{ color: C.muted }}>No clock</span>
+        </div>
+        <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
+          Five words that are all nearly right. Pick the exact one.
+        </p>
+      </button>
+
       <div className="mb-8 divide-y rounded-xl border opacity-50" style={{ borderColor: C.line }}>
-        {[['Hone', 'Swap a flat word for a sharper one'], ['Parse', 'Land a rambling thought in twelve words'], ['Take', 'Speak for 45 seconds, count your fillers']].map(([n2, d]) => (
+        {[['Parse', 'Land a rambling thought in twelve words'], ['Take', 'Speak for 45 seconds, count your fillers']].map(([n2, d]) => (
           <div key={n2} className="flex items-baseline gap-3 px-4 py-2">
             <span className="w-12 shrink-0 text-[12.5px] font-medium">{n2}</span>
             <span className="flex-1 text-[11.5px]" style={{ color: C.muted }}>{d}</span>
