@@ -65,7 +65,11 @@ export default function Portfolio() {
           {/* Identity card — fixed share rather than flex-1. At six projects
               an even split left the tray too narrow for three columns, which
               forced three rows and stretched this card to ~750px to match. */}
-          <div className="w-[320px] xl:w-[360px] shrink-0 bg-white rounded-2xl p-8 xl:p-10 flex flex-col justify-between border border-slate-200/40">
+          {/* @container, because the name below is sized in cqw. It used to
+              be 3.4vw inside a fixed-width card, so on a 2500px display it
+              computed to ~86px in a 360px box and ran off the edge. Type in
+              a fixed container must scale with the container. */}
+          <div className="@container w-[clamp(300px,24%,440px)] shrink-0 bg-white rounded-2xl p-8 xl:p-10 flex flex-col justify-between border border-slate-200/40">
             <div className="flex justify-between items-start font-mono text-[9px] font-black uppercase tracking-[0.2em] text-slate-400">
               <div>006+<br />Projects</div>
               <div className="text-slate-900">Portfolio</div>
@@ -75,12 +79,18 @@ export default function Portfolio() {
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.9, ease: 'easeOut' }}
-              className="text-[clamp(40px,3.4vw,62px)] font-black text-slate-900 tracking-[-0.05em] leading-[0.85]"
+              className="text-[clamp(34px,14cqw,60px)] font-black text-slate-900 tracking-[-0.05em] leading-[0.85]"
               style={{ fontFamily: "'BakersLocal', serif" }}
             >
               Tariq<br />Shaikh
             </motion.h1>
             <div>
+              <div className="h-px w-full bg-slate-200/70 mb-5" />
+              <div className="font-mono text-[9px] uppercase tracking-[0.2em] text-slate-400 mb-2">Now building</div>
+              <div className="mb-6">
+                <div className="font-serif italic text-[15px] text-slate-900 leading-tight">Acumen</div>
+                <p className="font-mono text-[9.5px] uppercase text-slate-400 leading-relaxed mt-0.5">Finding the word, under pressure</p>
+              </div>
               <div className="font-mono text-[10px] uppercase tracking-widest text-slate-900 font-black mb-1">Product Manager</div>
               <p className="font-mono text-[10px] uppercase text-slate-400 leading-relaxed mb-6">Bridging data, strategy, and product.</p>
               <div className="flex items-center gap-4">
