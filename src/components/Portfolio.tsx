@@ -75,14 +75,43 @@ export default function Portfolio() {
               <div className="text-slate-900">Portfolio</div>
               <div>EN</div>
             </div>
+            {/* Set in SVG rather than HTML, because no font-size rule can
+                promise a fit. Both the vw version and the cqw version that
+                replaced it depended on my estimate of this display face's
+                glyph widths, and the estimate was wrong — "SHAIKH" kept
+                running past the card edge on wide screens.
+
+                textLength pins each line to exactly the viewBox width, so the
+                type is fitted by the renderer using the real metrics instead
+                of by arithmetic. It cannot overflow at any card width.
+                lengthAdjust="spacing" moves the letters apart without
+                stretching the glyphs themselves, so the face isn't distorted
+                — and the two lines ranging flush is a deliberate look rather
+                than a compromise. */}
             <motion.h1
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.9, ease: 'easeOut' }}
-              className="text-[clamp(34px,14cqw,60px)] font-black text-slate-900 tracking-[-0.05em] leading-[0.85]"
-              style={{ fontFamily: "'BakersLocal', serif" }}
+              className="w-full"
+              aria-label="Tariq Shaikh"
             >
-              Tariq<br />Shaikh
+              <svg viewBox="0 0 100 50" className="w-full overflow-visible" role="img" aria-hidden="true">
+                {['Tariq', 'Shaikh'].map((line, i) => (
+                  <text
+                    key={line}
+                    x="0"
+                    y={i === 0 ? 22 : 47}
+                    textLength="100"
+                    lengthAdjust="spacing"
+                    fontSize="26"
+                    fontWeight={900}
+                    fill="#0F172A"
+                    style={{ fontFamily: "'BakersLocal', serif" }}
+                  >
+                    {line}
+                  </text>
+                ))}
+              </svg>
             </motion.h1>
             <div>
               <div className="h-px w-full bg-slate-200/70 mb-5" />
