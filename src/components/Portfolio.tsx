@@ -6,6 +6,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Github, Linkedin, Mail, ExternalLink, ChevronRight, ChevronDown, Menu, X, Terminal, Layers, Globe, LogIn, LogOut, LayoutDashboard } from 'lucide-react';
+import { ProductPRD, SLOPBOWL_PRD, ACUMEN_PRD } from './ProductPRD';
 import { motion, AnimatePresence } from 'motion/react';
 import FloatingNav from './FloatingNav';
 import { auth } from '../firebase';
@@ -118,7 +119,7 @@ export default function Portfolio() {
               <div className="font-mono text-[9px] uppercase tracking-[0.2em] text-slate-400 mb-2">Now building</div>
               <div className="mb-6">
                 <div className="font-serif italic text-[15px] text-slate-900 leading-tight">Acumen</div>
-                <p className="font-mono text-[9.5px] uppercase text-slate-400 leading-relaxed mt-0.5">Finding the word, under pressure</p>
+                <p className="font-mono text-[9.5px] uppercase text-slate-400 leading-relaxed mt-0.5">Words &amp; numbers, under pressure</p>
               </div>
               <div className="font-mono text-[10px] uppercase tracking-widest text-slate-900 font-black mb-1">Product Manager</div>
               <p className="font-mono text-[10px] uppercase text-slate-400 leading-relaxed mb-6">Bridging data, strategy, and product.</p>
@@ -281,6 +282,7 @@ export default function Portfolio() {
                   <Link to="/slopbowl" className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-gradient-to-br from-neutral-200 to-white text-black text-[8px] font-black uppercase tracking-[0.2em] rounded-sm hover:shadow-[0_0_16px_rgba(255,255,255,0.25)] transition-shadow">
                     Launch <ChevronRight size={10} />
                   </Link>
+                  <button onClick={() => openModal('prd-slopbowl')} className="px-2 py-1.5 bg-white/5 text-[7px] text-slate-400 border border-white/10 font-bold uppercase tracking-widest hover:text-white hover:border-white/30 transition-all cursor-pointer rounded-sm">PRD</button>
                 </div>
               </div>
 
@@ -295,13 +297,13 @@ export default function Portfolio() {
                   <h3 className="text-[20px] leading-tight mb-1 text-white">
                     <span className="font-serif font-bold italic bg-gradient-to-r from-[#2B50FF] to-[#D6176B] bg-clip-text text-transparent">Acumen</span>
                   </h3>
-                  <p className="font-serif italic text-slate-500 text-[9px] mb-3 uppercase tracking-wider">Finding the word, under pressure</p>
+                  <p className="font-serif italic text-slate-500 text-[9px] mb-3 uppercase tracking-wider">Words &amp; numbers, under pressure</p>
                   <div className="relative mb-3">
                     <div className="absolute left-0 top-0 bottom-0 w-px bg-[#2B50FF]/40" />
-                    <p className="text-xs leading-relaxed text-slate-300 pl-4">You have the meaning. Five minutes a day finding the word before the clock does.</p>
+                    <p className="text-xs leading-relaxed text-slate-300 pl-4">Five minutes a day against a clock &mdash; finding the precise word, and doing the maths in your head.</p>
                   </div>
                   <div className="flex flex-wrap gap-1 mb-3">
-                    {['Learning', 'Timed Recall', 'Daily'].map(tag => (
+                    {['Vocabulary', 'Mental Math', 'Daily'].map(tag => (
                       <span key={tag} className="font-mono text-[7px] px-1.5 py-0.5 bg-[#2B50FF]/10 text-[#9FB0FF] border border-[#2B50FF]/25 tracking-widest uppercase font-bold">{tag}</span>
                     ))}
                   </div>
@@ -310,6 +312,7 @@ export default function Portfolio() {
                   <Link to="/acumen" className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-gradient-to-br from-[#2B50FF] to-[#D6176B] text-white text-[8px] font-black uppercase tracking-[0.2em] rounded-sm hover:shadow-[0_0_16px_rgba(43,80,255,0.45)] transition-shadow">
                     Launch <ChevronRight size={10} />
                   </Link>
+                  <button onClick={() => openModal('prd-acumen')} className="px-2 py-1.5 bg-white/5 text-[7px] text-slate-400 border border-white/10 font-bold uppercase tracking-widest hover:text-white hover:border-white/30 transition-all cursor-pointer rounded-sm">PRD</button>
                 </div>
               </div>
             </div>
@@ -335,8 +338,8 @@ export default function Portfolio() {
             { bg: 'bg-[#090E1A]', border: 'hover:border-blue-500/40', bar: 'from-blue-600 to-cyan-400', badge: 'bg-blue-500/10 text-blue-400 border-blue-500/20', label: 'P.002', titleEl: <><span className="font-serif font-bold">Homebase</span><span className="font-sans font-black text-blue-400 ml-1.5">NJ</span></>, sub: 'Product Design & Data Strategy', desc: 'I collapsed 6 browser tabs into one weighted comparison tool for real estate decisions.', tags: ['Consumer', 'Real Estate', 'Data Product'], tagCls: 'bg-blue-500/10 text-blue-300/80 border-blue-500/20', btn: 'from-blue-600 to-cyan-400', btnText: 'text-white', href: '/homebase', prd: 'prd-1', status: 'Live Product', rm: null },
             { bg: 'bg-[#0B1A1F]', border: 'hover:border-cyan-500/40', bar: 'from-cyan-600 to-teal-400', badge: 'bg-teal-500/10 text-teal-400 border-teal-500/20', label: 'P.003', titleEl: <><span className="font-serif font-bold italic">Waves</span><span className="font-sans font-black text-cyan-400 ml-1 text-[14px]">Travel Co</span></>, sub: 'Destination intelligence', desc: 'Destination intelligence for dream trips. Visualizing when to go and what to see.', tags: ['Travel', 'Data Viz', 'AI'], tagCls: 'bg-cyan-500/10 text-cyan-300/80 border-cyan-500/20', btn: 'from-cyan-600 to-teal-300', btnText: 'text-white', href: '/waves', prd: 'prd-3', status: 'Live Product', rm: null },
             { bg: 'bg-[#1A1C1E]', border: 'hover:border-[#C5A059]/40', bar: 'from-[#C5A059] to-[#E5C079]', badge: 'bg-[#C5A059]/10 text-[#C5A059] border-[#C5A059]/20', label: 'P.004', titleEl: <><span className="font-serif font-bold italic">Orbit</span><span className="font-sans font-black text-[#C5A059] ml-1">Capital</span></>, sub: 'Cash Flow Intelligence', desc: 'Finally understand your cash flow. Map every dollar across 12 months so irregular expenses never catch you off guard.', tags: ['Fintech', 'Cash Flow', 'Strategy'], tagCls: 'bg-[#C5A059]/10 text-[#D4B470] border-[#C5A059]/20', btn: 'from-[#C5A059] to-[#F0D585]', btnText: 'text-black', href: '/orbit', prd: 'prd-2', status: 'Live Product', rm: null },
-            { bg: 'bg-[#101418]', border: 'hover:border-neutral-400/40', bar: 'from-neutral-300 to-neutral-500', badge: 'bg-white/5 text-neutral-300 border-white/10', label: 'P.005', titleEl: <><span className="font-serif font-bold italic">Slop</span><span className="font-sans font-black text-neutral-300 ml-1.5">Bowl</span></>, sub: 'Pantry Graph & Meal Assembly', desc: "Map what's actually in your fridge, then build a bowl from it. Pairings are derived from the taxonomy, not drawn by hand.", tags: ['PWA', 'Graph UI', 'Offline'], tagCls: 'bg-white/5 text-neutral-400 border-white/10', btn: 'from-neutral-200 to-white', btnText: 'text-black', href: '/slopbowl', prd: null, status: 'Work in Progress', rm: null },
-            { bg: 'bg-[#120E1A]', border: 'hover:border-[#2B50FF]/40', bar: 'from-[#2B50FF] to-[#D6176B]', badge: 'bg-amber-400/10 text-amber-300 border-amber-400/20', label: 'P.006', titleEl: <><span className="font-serif font-bold italic bg-gradient-to-r from-[#2B50FF] to-[#D6176B] bg-clip-text text-transparent">Acumen</span></>, sub: 'Finding the word, under pressure', desc: 'You have the meaning. Five minutes a day finding the word before the clock does.', tags: ['Learning', 'Timed Recall', 'Daily'], tagCls: 'bg-[#2B50FF]/10 text-[#9FB0FF] border-[#2B50FF]/25', btn: 'from-[#2B50FF] to-[#D6176B]', btnText: 'text-white', href: '/acumen', prd: null, status: 'Work in Progress', rm: null },
+            { bg: 'bg-[#101418]', border: 'hover:border-neutral-400/40', bar: 'from-neutral-300 to-neutral-500', badge: 'bg-white/5 text-neutral-300 border-white/10', label: 'P.005', titleEl: <><span className="font-serif font-bold italic">Slop</span><span className="font-sans font-black text-neutral-300 ml-1.5">Bowl</span></>, sub: 'Pantry Graph & Meal Assembly', desc: "Map what's actually in your fridge, then build a bowl from it. Pairings are derived from the taxonomy, not drawn by hand.", tags: ['PWA', 'Graph UI', 'Offline'], tagCls: 'bg-white/5 text-neutral-400 border-white/10', btn: 'from-neutral-200 to-white', btnText: 'text-black', href: '/slopbowl', prd: 'prd-slopbowl', status: 'Work in Progress', rm: null },
+            { bg: 'bg-[#120E1A]', border: 'hover:border-[#2B50FF]/40', bar: 'from-[#2B50FF] to-[#D6176B]', badge: 'bg-amber-400/10 text-amber-300 border-amber-400/20', label: 'P.006', titleEl: <><span className="font-serif font-bold italic bg-gradient-to-r from-[#2B50FF] to-[#D6176B] bg-clip-text text-transparent">Acumen</span></>, sub: 'Words & numbers, under pressure', desc: 'Five minutes a day against a clock — finding the precise word, and doing the maths in your head.', tags: ['Vocabulary', 'Mental Math', 'Daily'], tagCls: 'bg-[#2B50FF]/10 text-[#9FB0FF] border-[#2B50FF]/25', btn: 'from-[#2B50FF] to-[#D6176B]', btnText: 'text-white', href: '/acumen', prd: 'prd-acumen', status: 'Work in Progress', rm: null },
           ] as const).map((p, i) => (
             <div key={i} className={`${p.bg} border border-white/5 rounded-2xl p-8 flex flex-col gap-4 ${p.border} transition-all group relative overflow-hidden`}>
               <div className={`absolute top-0 left-0 w-full h-1 bg-gradient-to-r ${p.bar} opacity-0 group-hover:opacity-100 transition-opacity`} />
@@ -1642,6 +1645,9 @@ export default function Portfolio() {
                   </div>
                 </>
               )}
+              {activeModal === 'prd-slopbowl' && <ProductPRD data={SLOPBOWL_PRD} onClose={closeModal} />}
+              {activeModal === 'prd-acumen' && <ProductPRD data={ACUMEN_PRD} onClose={closeModal} />}
+
               {activeModal === 'prd-prism' && (
                 <>
                   <div className="px-10 py-10 border-b border-[#1E1535] flex items-start justify-between gap-4 bg-[#07091A] sticky top-0 z-10">
