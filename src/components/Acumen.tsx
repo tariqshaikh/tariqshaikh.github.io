@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { Link } from 'react-router-dom';
 import { ChevronLeft, ArrowRight, Check, SkipForward, Bookmark, BookmarkCheck } from 'lucide-react';
 import { WORDS, type WordItem, type Tier } from '../data/acumenWords';
+import { NUM_GAMES, makeQuestions, isCorrect, type NumGame, type NumQuestion } from '../data/acumenNumbers';
 
 /**
  * Acumen — Reach.
@@ -69,6 +70,8 @@ interface Store {
   /** Which difficulty bands Reach draws from. Persisted, because it is a
    *  standing preference rather than a per-session choice. */
   tiers: Tier[];
+  /** Numbers has its own difficulty, since the tiers mean different things. */
+  numTier: Tier;
 }
 
 const KEY = 'acumen_v1';
@@ -82,12 +85,12 @@ function loadStore(): Store {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const p = JSON.parse(raw);
-      if (Array.isArray(p?.sessions)) return { sessions: p.sessions, marks: p.marks ?? {}, saved: p.saved ?? [], tiers: p.tiers?.length ? p.tiers : [2, 3] };
+      if (Array.isArray(p?.sessions)) return { sessions: p.sessions, marks: p.marks ?? {}, saved: p.saved ?? [], tiers: p.tiers?.length ? p.tiers : [2, 3], numTier: p.numTier ?? 2 };
     }
   } catch { /* fall through */ }
   // Default to Working and Sharp. Tier 1 exists for warming up, not as the
   // normal diet — the first pool was entirely tier 1 and too easy to be useful.
-  return { sessions: [], marks: {}, saved: [], tiers: [2, 3] };
+  return { sessions: [], marks: {}, saved: [], tiers: [2, 3], numTier: 2 };
 }
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/[^a-z]/g, '');
@@ -216,7 +219,8 @@ function pickItems(sessions: Session[], marks: Record<string, Mark> = {}, saved:
 
 // ─── Screens ─────────────────────────────────────────────────────────────────
 
-type View = 'tracks' | 'words' | 'numbers' | 'learn' | 'drill' | 'hone' | 'done' | 'dictionary';
+type View = 'tracks' | 'words' | 'numbers' | 'learn' | 'drill' | 'hone' | 'cloze' | 'roots'
+  | 'numbers-drill' | 'numbers-done' | 'done' | 'dictionary';
 
 export default function Acumen() {
   const [store, setStore] = useState<Store>(loadStore);
@@ -227,6 +231,10 @@ export default function Acumen() {
   const [attempts, setAttempts] = useState<Attempt[]>([]);
   const [revealed, setRevealed] = useState<Outcome | null>(null);
   const [honeChoice, setHoneChoice] = useState<string | null>(null);
+  const [numGame, setNumGame] = useState<NumGame>('percent');
+  const [questions, setQuestions] = useState<NumQuestion[]>([]);
+  const [numRevealed, setNumRevealed] = useState<'hit' | 'blank' | null>(null);
+  const [numScore, setNumScore] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const startedAt = useRef(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -309,6 +317,38 @@ export default function Acumen() {
     }
   };
 
+  // Cloze needs an example to blank; Roots needs an origin. Filtering here
+  // rather than showing a broken question is the whole of the handling.
+  const startWordGame = (v: 'cloze' | 'roots') => {
+    const pool = pickItems(store.sessions, store.marks, store.saved, store.tiers, 60)
+      .filter(w => v === 'cloze' ? !!w.examples?.[0] : !!w.origin);
+    setItems(pool.slice(0, SESSION_LEN));
+    setIdx(0); setTyped(''); setAttempts([]); setRevealed(null);
+    setView(v);
+    setTimeout(() => inputRef.current?.focus(), 60);
+  };
+
+  const startNumbers = (g: NumGame) => {
+    setNumGame(g);
+    setQuestions(makeQuestions(g, store.numTier, SESSION_LEN));
+    setIdx(0); setTyped(''); setNumRevealed(null); setNumScore(0);
+    setView('numbers-drill');
+    setTimeout(() => inputRef.current?.focus(), 60);
+  };
+
+  const submitNumber = () => {
+    if (numRevealed) return;
+    const ok = isCorrect(questions[idx], typed);
+    if (ok) setNumScore(n => n + 1);
+    setNumRevealed(ok ? 'hit' : 'blank');
+  };
+
+  const nextNumber = () => {
+    setTyped(''); setNumRevealed(null);
+    if (idx + 1 >= questions.length) setView('numbers-done');
+    else { setIdx(i => i + 1); setTimeout(() => inputRef.current?.focus(), 40); }
+  };
+
   const start = () => {
     setItems(pickItems(store.sessions, store.marks, store.saved, store.tiers));
     setIdx(0); setTyped(''); setAttempts([]); setRevealed(null);
@@ -340,13 +380,21 @@ export default function Acumen() {
       <main className="min-h-0 flex-1 overflow-y-auto">
         {view === 'tracks' && <Tracks onPick={t => setView(t)} />}
 
-        {view === 'numbers' && <Numbers onBack={() => setView('tracks')} />}
+        {view === 'numbers' && (
+          <Numbers
+            tier={store.numTier}
+            onTier={t => setStore(s2 => ({ ...s2, numTier: t }))}
+            onPlay={startNumbers}
+            onBack={() => setView('tracks')}
+          />
+        )}
 
         {view === 'words' && (
           <WordsMenu
             stats={all} recent={recent} prior={prior} owned={owned.size}
             savedCount={store.saved.length}
             onLearn={() => setView('learn')} onDrill={start} onHone={startHone}
+            onCloze={() => startWordGame('cloze')} onRoots={() => startWordGame('roots')}
             onDictionary={() => setView('dictionary')}
           />
         )}
@@ -363,6 +411,42 @@ export default function Acumen() {
             onToggleSave={toggleSave}
             onMark={(word, mark) => setStore(s2 => ({ ...s2, marks: { ...s2.marks, [word]: mark } }))}
             onDone={() => setView('words')}
+          />
+        )}
+
+        {view === 'cloze' && item && (
+          <Cloze
+            items={items} idx={idx} typed={typed} setTyped={setTyped}
+            revealed={revealed} inputRef={inputRef}
+            isSaved={store.saved.includes(item.word)} onToggleSave={() => toggleSave(item.word)}
+            onSubmit={submit} onSkip={() => settle('blank')} onNext={next}
+            onDone={() => setView('words')}
+          />
+        )}
+
+        {view === 'roots' && item && (
+          <Roots
+            items={items} idx={idx} typed={typed} setTyped={setTyped}
+            revealed={revealed} inputRef={inputRef}
+            isSaved={store.saved.includes(item.word)} onToggleSave={() => toggleSave(item.word)}
+            onSubmit={submit} onSkip={() => settle('blank')} onNext={next}
+            onDone={() => setView('words')}
+          />
+        )}
+
+        {view === 'numbers-drill' && questions[idx] && (
+          <NumberDrill
+            game={numGame} questions={questions} idx={idx}
+            typed={typed} setTyped={setTyped} revealed={numRevealed} inputRef={inputRef}
+            onSubmit={submitNumber} onSkip={() => setNumRevealed('blank')} onNext={nextNumber}
+            onDone={() => setView('numbers')}
+          />
+        )}
+
+        {view === 'numbers-done' && (
+          <NumbersDone
+            game={numGame} score={numScore} total={questions.length}
+            onAgain={() => startNumbers(numGame)} onHome={() => setView('numbers')}
           />
         )}
 
@@ -442,36 +526,85 @@ function Tracks({ onPick }: { onPick: (t: 'words' | 'numbers') => void }) {
   );
 }
 
-function Numbers({ onBack }: { onBack: () => void }) {
+function Numbers({ tier, onTier, onPlay, onBack }: {
+  tier: Tier;
+  onTier: (t: Tier) => void;
+  onPlay: (g: NumGame) => void;
+  onBack: () => void;
+}) {
   return (
-    <div className="mx-auto max-w-lg px-6 py-12">
-      <h2 className="mb-1 text-[22px] font-semibold tracking-tight">Numbers</h2>
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <h2 className="mb-1 text-[20px] font-semibold tracking-tight">Numbers</h2>
       <p className="mb-6 text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
-        Planned, not built. Four drills, sharing the engine Words already uses —
-        the clock, the scoring and the progress all work the same way, so this
-        is a new word pool rather than a new product.
+        Questions are generated, not drawn from a list — so unlike Words, this
+        track can&rsquo;t be memorised. Every answer comes with the method, because
+        being told you were wrong teaches nothing.
       </p>
-      <div className="mb-8 divide-y rounded-xl border" style={{ borderColor: C.line, background: C.card }}>
-        {[
-          ['Sum', 'Fast arithmetic, no paper'],
-          ['Round', 'Orders of magnitude, approximation'],
-          ['Odds', 'Probability intuition'],
-          ['Scale', 'Fermi estimation and market sizing'],
-        ].map(([name, note]) => (
-          <div key={name} className="flex items-baseline gap-3 px-4 py-2.5">
-            <span className="w-14 shrink-0 text-[13px] font-medium">{name}</span>
-            <span className="text-[12px]" style={{ color: C.muted }}>{note}</span>
-          </div>
+
+      <div className="mb-6">
+        <p className="mb-2 text-[9.5px] uppercase tracking-[0.14em]" style={{ color: C.muted }}>Difficulty</p>
+        <div className="flex gap-1.5">
+          {([1, 2, 3] as Tier[]).map(t => (
+            <button key={t} onClick={() => onTier(t)}
+              className="flex-1 rounded-full border py-1.5 text-[11.5px] transition-colors"
+              style={{
+                borderColor: tier === t ? C.accent : C.line,
+                background: tier === t ? `${C.accent}0D` : 'transparent',
+                color: tier === t ? C.accent : C.muted,
+              }}>
+              {t === 1 ? 'Warm up' : t === 2 ? 'Working' : 'Sharp'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mb-8 space-y-3">
+        {NUM_GAMES.map(g => (
+          <button key={g.id} onClick={() => onPlay(g.id)}
+            className="w-full rounded-2xl border p-5 text-left transition-shadow hover:shadow-sm"
+            style={{ borderColor: C.line, background: C.card }}>
+            <div className="mb-1 flex items-baseline justify-between">
+              <span className="text-[16px] font-semibold">{g.name}</span>
+              <span className="text-[10.5px] uppercase tracking-wider" style={{ color: C.muted }}>{g.note}</span>
+            </div>
+            <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>{g.trains}</p>
+          </button>
         ))}
       </div>
-      <p className="mb-6 text-[11.5px] leading-relaxed" style={{ color: C.muted }}>
-        Deliberately parked until Words has four weeks of data. Two half-trained
-        skills are worse than one that works, and the point of Milestone 4 is to
-        find out whether the method does anything before doubling it.
-      </p>
+
       <button onClick={onBack} className="text-[12px] hover:opacity-70" style={{ color: C.accent }}>
-        ← Back
+        &larr; Back
       </button>
+    </div>
+  );
+}
+
+function NumbersDone({ game, score, total, onAgain, onHome }: {
+  game: NumGame; score: number; total: number; onAgain: () => void; onHome: () => void;
+}) {
+  const meta = NUM_GAMES.find(g => g.id === game)!;
+  return (
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <h2 className="mb-6 text-[15px] font-medium">{meta.name} &mdash; set complete</h2>
+      <div className="mb-8 grid grid-cols-2 gap-3">
+        <Stat label="Right" value={`${score}/${total}`} note={meta.note} />
+        <Stat label="Rate" value={`${Math.round((score / Math.max(1, total)) * 100)}%`} note="this set" />
+      </div>
+      {/* No trend line yet: number sets aren't written to history, because
+          mixing generated arithmetic into the word metrics would corrupt the
+          one number the PRD actually bets on. */}
+      <p className="mb-8 text-[11.5px] leading-relaxed" style={{ color: C.muted }}>
+        Not recorded against your word progress &mdash; mixing the two would muddy
+        the reach-time measurement that Words exists to test.
+      </p>
+      <div className="flex gap-2">
+        <button onClick={onAgain}
+          className="flex-1 rounded-full py-2.5 text-[12px] text-white transition-opacity hover:opacity-90"
+          style={{ background: GRADIENT }}>Another set</button>
+        <button onClick={onHome}
+          className="rounded-full border px-5 text-[12px]"
+          style={{ borderColor: C.line, color: C.muted }}>Done</button>
+      </div>
     </div>
   );
 }
@@ -816,9 +949,253 @@ function Hone({ items, idx, chosen, onChoose, onNext, onDone }: {
   );
 }
 
+// ─── Cloze ───────────────────────────────────────────────────────────────────
+
+/**
+ * Fill the gap in a real sentence.
+ *
+ * The most evidence-backed format here. Retrieval beats recognition, and
+ * retrieval *in context* beats retrieval from a bare definition — the sentence
+ * supplies the cues a meeting supplies, so what you practise matches what you
+ * need. It is the backbone of every serious spaced-repetition system for a
+ * reason.
+ *
+ * Costs nothing in content: every word already carries two example sentences,
+ * so the gap is just the word removed. The second example is held back and
+ * shown afterwards, which gives the second context that makes a word stick
+ * rather than a single frozen phrase.
+ */
+function Cloze({ items, idx, typed, setTyped, revealed, inputRef, isSaved, onToggleSave, onSubmit, onSkip, onNext, onDone }: {
+  items: WordItem[]; idx: number;
+  typed: string; setTyped: (s: string) => void;
+  revealed: Outcome | null;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  isSaved: boolean; onToggleSave: () => void;
+  onSubmit: () => void; onSkip: () => void; onNext: () => void; onDone: () => void;
+}) {
+  const w = items[idx];
+  // Blank the word wherever it appears, inflections included.
+  const stem = w.word.slice(0, Math.max(4, w.word.length - 2));
+  const sentence = (w.examples?.[0] ?? '').replace(new RegExp(`\\b${stem}\\w*`, 'gi'), ' _____ ');
+
+  return (
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <div className="mb-6 flex items-center justify-between text-[11px]" style={{ color: C.muted }}>
+        <span>{idx + 1} of {items.length}</span>
+        <span className="uppercase tracking-wider">Fill the gap</span>
+      </div>
+
+      <p className="mb-7 text-[19px] leading-relaxed">{sentence}</p>
+
+      <input
+        ref={inputRef} value={typed} disabled={!!revealed}
+        onChange={e => setTyped(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') (revealed ? onNext() : onSubmit()); }}
+        placeholder="the missing word…"
+        className="w-full border-b pb-2 text-[18px] outline-none transition-colors placeholder:text-neutral-300 disabled:opacity-60"
+        style={{ borderColor: C.line, color: C.ink }}
+      />
+
+      {!revealed && (
+        <div className="mt-6 flex items-center gap-3">
+          <button onClick={onSubmit} disabled={!typed.trim()}
+            className="rounded-full px-5 py-2 text-[12px] text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+            style={{ background: typed.trim() ? GRADIENT : C.blank }}>Answer</button>
+          <button onClick={onSkip} className="flex items-center gap-1.5 text-[12px]" style={{ color: C.muted }}>
+            <SkipForward size={13} /> No idea
+          </button>
+          <button onClick={onDone} className="ml-auto text-[12px]" style={{ color: C.muted }}>Stop</button>
+        </div>
+      )}
+
+      {revealed && (
+        <div className="mt-6">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2 text-[13px]"
+              style={{ color: revealed === 'hit' ? C.hit : revealed === 'near' ? C.near : C.muted }}>
+              {revealed === 'hit' ? <><Check size={15} /> {w.word}</> : <>The word was <b className="font-semibold" style={{ color: C.ink }}>{w.word}</b></>}
+            </span>
+            <SaveButton saved={isSaved} onClick={onToggleSave} />
+          </div>
+          {/* The held-back second example. One context teaches a phrase; two
+              teach a word. */}
+          {w.examples?.[1] && (
+            <p className="mb-4 border-l pl-3 text-[13px] italic leading-snug" style={{ borderColor: C.line, color: C.muted }}>
+              {w.examples[1]}
+            </p>
+          )}
+          <button onClick={onNext}
+            className="flex items-center gap-2 rounded-full px-5 py-2 text-[12px] text-white"
+            style={{ background: GRADIENT }}>
+            {idx + 1 >= items.length ? 'Finish' : 'Next'} <ArrowRight size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Roots ───────────────────────────────────────────────────────────────────
+
+/**
+ * Name the word from where it came from.
+ *
+ * Elaborative encoding: a word hung on a story is held by more than one
+ * thread. "The region around Sparta, whose people were famous for saying as
+ * little as possible" gives *laconic* a hook that a definition cannot — and
+ * recall fails one cue at a time, so a second route in is worth more than a
+ * second repetition of the first.
+ *
+ * Only the 57 words with an origin are eligible. The three without one are
+ * excluded rather than given an invented etymology.
+ */
+function Roots({ items, idx, typed, setTyped, revealed, inputRef, isSaved, onToggleSave, onSubmit, onSkip, onNext, onDone }: {
+  items: WordItem[]; idx: number;
+  typed: string; setTyped: (s: string) => void;
+  revealed: Outcome | null;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  isSaved: boolean; onToggleSave: () => void;
+  onSubmit: () => void; onSkip: () => void; onNext: () => void; onDone: () => void;
+}) {
+  const w = items[idx];
+  // The origin sometimes names the word itself; blanking it keeps it a question.
+  const stem = w.word.slice(0, Math.max(4, w.word.length - 2));
+  const clue = (w.origin ?? '').replace(new RegExp(`\\b${stem}\\w*`, 'gi'), '____');
+
+  return (
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <div className="mb-6 flex items-center justify-between text-[11px]" style={{ color: C.muted }}>
+        <span>{idx + 1} of {items.length}</span>
+        <span className="uppercase tracking-wider">Which word came from this?</span>
+      </div>
+
+      <p className="mb-3 text-[17px] leading-relaxed">{renderEmphasis(clue)}</p>
+      <p className="mb-7 text-[13px]" style={{ color: C.muted }}>It means: {w.meaning}</p>
+
+      <input
+        ref={inputRef} value={typed} disabled={!!revealed}
+        onChange={e => setTyped(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') (revealed ? onNext() : onSubmit()); }}
+        placeholder="the word…"
+        className="w-full border-b pb-2 text-[18px] outline-none transition-colors placeholder:text-neutral-300 disabled:opacity-60"
+        style={{ borderColor: C.line, color: C.ink }}
+      />
+
+      {!revealed && (
+        <div className="mt-6 flex items-center gap-3">
+          <button onClick={onSubmit} disabled={!typed.trim()}
+            className="rounded-full px-5 py-2 text-[12px] text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+            style={{ background: typed.trim() ? GRADIENT : C.blank }}>Answer</button>
+          <button onClick={onSkip} className="flex items-center gap-1.5 text-[12px]" style={{ color: C.muted }}>
+            <SkipForward size={13} /> No idea
+          </button>
+          <button onClick={onDone} className="ml-auto text-[12px]" style={{ color: C.muted }}>Stop</button>
+        </div>
+      )}
+
+      {revealed && (
+        <div className="mt-6">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2 text-[13px]"
+              style={{ color: revealed === 'hit' ? C.hit : C.muted }}>
+              {revealed === 'hit' ? <><Check size={15} /> {w.word}</> : <>It was <b className="font-semibold" style={{ color: C.ink }}>{w.word}</b></>}
+            </span>
+            <SaveButton saved={isSaved} onClick={onToggleSave} />
+          </div>
+          <WordDetail w={w} compact />
+          <button onClick={onNext}
+            className="mt-5 flex items-center gap-2 rounded-full px-5 py-2 text-[12px] text-white"
+            style={{ background: GRADIENT }}>
+            {idx + 1 >= items.length ? 'Finish' : 'Next'} <ArrowRight size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Numbers drill ───────────────────────────────────────────────────────────
+
+/**
+ * One screen for all four number games — they differ only in their generator.
+ *
+ * The method shown after every answer, right or wrong, is the part that
+ * teaches. Being told you got 18% of 4,200 wrong is worthless. Being told to
+ * take 10%, then build the rest from it, is a technique you keep. Correct
+ * answers get the method too: getting there slowly is still worth improving.
+ */
+function NumberDrill({ game, questions, idx, typed, setTyped, revealed, inputRef, onSubmit, onSkip, onNext, onDone }: {
+  game: NumGame;
+  questions: NumQuestion[]; idx: number;
+  typed: string; setTyped: (s: string) => void;
+  revealed: 'hit' | 'blank' | null;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  onSubmit: () => void; onSkip: () => void; onNext: () => void; onDone: () => void;
+}) {
+  const q = questions[idx];
+  const meta = NUM_GAMES.find(g => g.id === game)!;
+
+  return (
+    <div className="mx-auto max-w-lg px-6 py-10">
+      <div className="mb-6 flex items-center justify-between text-[11px]" style={{ color: C.muted }}>
+        <span>{idx + 1} of {questions.length}</span>
+        <span className="uppercase tracking-wider">{meta.name}</span>
+      </div>
+
+      <p className="mb-2 text-[21px] leading-snug">{q.prompt}</p>
+      {q.tolerance > 0 && (
+        <p className="mb-6 text-[11.5px]" style={{ color: C.muted }}>
+          Close enough counts — within {Math.round(q.tolerance * 100)}%.
+        </p>
+      )}
+
+      <input
+        ref={inputRef} value={typed} disabled={!!revealed}
+        inputMode="numeric"
+        onChange={e => setTyped(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') (revealed ? onNext() : onSubmit()); }}
+        placeholder={q.unit === '%' ? 'a percentage…' : 'a number…'}
+        className="mt-4 w-full border-b pb-2 text-[20px] tabular-nums outline-none transition-colors placeholder:text-neutral-300 disabled:opacity-60"
+        style={{ borderColor: C.line, color: C.ink }}
+      />
+
+      {!revealed && (
+        <div className="mt-6 flex items-center gap-3">
+          <button onClick={onSubmit} disabled={!typed.trim()}
+            className="rounded-full px-5 py-2 text-[12px] text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+            style={{ background: typed.trim() ? GRADIENT : C.blank }}>Answer</button>
+          <button onClick={onSkip} className="flex items-center gap-1.5 text-[12px]" style={{ color: C.muted }}>
+            <SkipForward size={13} /> Skip
+          </button>
+          <button onClick={onDone} className="ml-auto text-[12px]" style={{ color: C.muted }}>Stop</button>
+        </div>
+      )}
+
+      {revealed && (
+        <div className="mt-6">
+          <p className="mb-3 text-[14px]" style={{ color: revealed === 'hit' ? C.hit : C.muted }}>
+            {revealed === 'hit'
+              ? <><Check size={15} className="inline" /> {q.answer.toLocaleString('en-GB')}{q.unit === '%' ? '%' : ''}</>
+              : <>It was <b className="font-semibold" style={{ color: C.ink }}>{q.answer.toLocaleString('en-GB')}{q.unit === '%' ? '%' : ''}</b></>}
+          </p>
+          <div className="mb-5 rounded-xl border p-4" style={{ borderColor: C.line, background: C.card }}>
+            <p className="mb-1 text-[9.5px] uppercase tracking-[0.14em]" style={{ color: C.muted }}>How to do it in your head</p>
+            <p className="text-[13px] leading-relaxed">{q.method}</p>
+          </div>
+          <button onClick={onNext}
+            className="flex items-center gap-2 rounded-full px-5 py-2 text-[12px] text-white"
+            style={{ background: GRADIENT }}>
+            {idx + 1 >= questions.length ? 'Finish' : 'Next'} <ArrowRight size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Words menu ────────────────────────────────────────────────────────────────────
 
-function WordsMenu({ stats, recent, prior, owned, savedCount, onLearn, onDrill, onHone, onDictionary }: {
+function WordsMenu({ stats, recent, prior, owned, savedCount, onLearn, onDrill, onHone, onCloze, onRoots, onDictionary }: {
   stats: ReturnType<typeof statsFor>;
   recent: ReturnType<typeof statsFor>;
   prior: ReturnType<typeof statsFor>;
@@ -827,6 +1204,8 @@ function WordsMenu({ stats, recent, prior, owned, savedCount, onLearn, onDrill, 
   onLearn: () => void;
   onDrill: () => void;
   onHone: () => void;
+  onCloze: () => void;
+  onRoots: () => void;
   onDictionary: () => void;
 }) {
   const delta = recent.medianReach != null && prior.medianReach != null
@@ -890,6 +1269,30 @@ function WordsMenu({ stats, recent, prior, owned, savedCount, onLearn, onDrill, 
         </div>
         <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
           Five words that are all nearly right. Pick the exact one.
+        </p>
+      </button>
+
+      <button onClick={onCloze}
+        className="mb-3 w-full rounded-2xl border p-5 text-left transition-shadow hover:shadow-sm"
+        style={{ borderColor: C.line, background: C.card }}>
+        <div className="mb-1 flex items-baseline justify-between">
+          <span className="text-[16px] font-semibold">Cloze</span>
+          <span className="text-[10.5px] uppercase tracking-wider" style={{ color: C.muted }}>In context</span>
+        </div>
+        <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
+          A real sentence with the word taken out. Fill the gap.
+        </p>
+      </button>
+
+      <button onClick={onRoots}
+        className="mb-3 w-full rounded-2xl border p-5 text-left transition-shadow hover:shadow-sm"
+        style={{ borderColor: C.line, background: C.card }}>
+        <div className="mb-1 flex items-baseline justify-between">
+          <span className="text-[16px] font-semibold">Roots</span>
+          <span className="text-[10.5px] uppercase tracking-wider" style={{ color: C.muted }}>Where it came from</span>
+        </div>
+        <p className="text-[12.5px] leading-relaxed" style={{ color: C.muted }}>
+          Name the word from its origin. Sparta, for instance, gives you laconic.
         </p>
       </button>
 
